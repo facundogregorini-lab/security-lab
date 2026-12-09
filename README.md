@@ -59,6 +59,17 @@ make stop     # detiene la aplicación
 
 La interfaz solo escucha en `127.0.0.1`: no es accesible desde otros equipos.
 
+## En un servidor privado en la nube
+
+También puede ejecutarse en un servidor tuyo (Ubuntu 24.04) accesible **solo desde tus
+dispositivos** por Tailscale, sin nada publicado en internet. Desde ahí se conectan los
+modelos por API (Anthropic, OpenAI…), tus servidores de modelos y LM Studio en tu Mac.
+Guía paso a paso: [docs/DESPLIEGUE_CLOUD.md](docs/DESPLIEGUE_CLOUD.md).
+
+```bash
+sudo bash deploy/cloud/setup.sh instalar
+```
+
 ## Secciones de la interfaz
 
 1. **Dashboard**: estado general e integridad del registro de auditoría.
@@ -235,7 +246,7 @@ make audit-deps     # vulnerabilidades conocidas en las dependencias (con intern
 ## Seguridad
 
 - [docs/MODELO_AMENAZAS.md](docs/MODELO_AMENAZAS.md): activos, fuentes de amenaza,
-  fronteras de confianza y 25 amenazas con su mitigación, los tests que la verifican y
+  fronteras de confianza y 31 amenazas con su mitigación, los tests que la verifican y
   el riesgo residual. Un test comprueba que todos los tests citados existen.
 - [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md): invariantes de seguridad, diseño y
   registro de cada fase.
@@ -247,4 +258,5 @@ make audit-deps     # vulnerabilidades conocidas en las dependencias (con intern
   entornos autorizados explícitamente; ampliar el alcance requiere aprobación humana.
 - Los modelos de IA nunca ejecutan comandos ni acceden a la red, la terminal o
   credenciales: solo devuelven datos estructurados que se validan.
-- Nada se despliega públicamente.
+- Nada se despliega públicamente: en la nube, solo en un servidor privado accesible por
+  Tailscale.

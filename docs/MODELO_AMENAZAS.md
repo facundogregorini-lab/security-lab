@@ -7,8 +7,11 @@ documento no puede quedar desfasado respecto al código sin que falle `make chec
 
 ## 1. Alcance y supuestos
 
-- Aplicación **local de un solo usuario** en un Mac, sin despliegue público ni
-  infraestructura cloud. La interfaz solo escucha en `127.0.0.1`.
+- Aplicación **de un solo usuario**, sin despliegue público. La interfaz solo escucha en
+  `127.0.0.1`. Se ejecuta en un Mac o en un **servidor privado en la nube**
+  ([DESPLIEGUE_CLOUD.md](DESPLIEGUE_CLOUD.md)) al que solo se llega por Tailscale.
+- En el servidor, la cuenta de Tailscale del usuario y sus dispositivos son de
+  confianza: quien entre en la tailnet llega a la interfaz.
 - La cuenta de usuario del sistema operativo es de confianza. Quien la controle puede
   leer la base de datos y la clave de auditoría: frente a ese adversario el registro de
   auditoría solo **detecta** reescrituras si se contrasta con un checkpoint guardado
@@ -41,6 +44,7 @@ documento no puede quedar desfasado respecto al código sin que falle `make chec
 | A6 | Otro proceso local | Lee ficheros con permisos laxos o reescribe la base de datos |
 | A7 | Error humano | Aprobar por error un destino de producción o una prueba activa |
 | A8 | Red local | Otro equipo intenta abrir la interfaz |
+| A9 | Internet (servidor en la nube) | Escaneo masivo de IP públicas en busca de servicios abiertos, fuerza bruta contra SSH |
 
 ## 4. Fronteras de confianza
 
@@ -90,10 +94,19 @@ no hay ningún camino desde ella hacia la terminal, la red, el alcance o el labo
 | T23 | Acceso a la interfaz desde la red local | A8 | Streamlit en `127.0.0.1`, XSRF activo, sin telemetría | `tests/security/test_static_policies.py::test_streamlit_only_listens_locally` | Otro proceso local puede abrir la interfaz: no hay autenticación (supuesto de un solo usuario) |
 | T24 | Resultados de experimentos alterados después de medirlos | A6, A7 | Experimentos, ejecuciones, verdad de referencia e historial del laboratorio congelados por triggers | `tests/llm/test_experiments.py::test_results_are_frozen_in_db`, `tests/security/test_lab.py::test_failures_and_history_are_recorded` | Los triggers detienen errores y código, no a quien edite la BD a mano (ver T20) |
 | T25 | Baliza: una imagen remota en Markdown (`![](http://…)`) dentro de un título, un error de herramienta o una respuesta del modelo hace que la interfaz o el visor del informe exportado contacte con un servidor externo | A1, A2 | Todo texto variable que se muestra con componentes Markdown pasa por `ui.md` (escapa la sintaxis); los informes Markdown exportados escapan corchetes, barras y HTML | `tests/security/test_import_security.py::test_ui_markdown_text_is_literal`, `tests/security/test_import_security.py::test_markdown_escaping` | Un componente Markdown nuevo con texto externo sin `ui.md` |
+| T26 | La interfaz del servidor queda accesible desde internet (no tiene login) | A9 | Escucha solo en `127.0.0.1`; se publica con `tailscale serve` (solo tailnet); Funnel nunca se activa y `setup.sh comprobar` lo vigila | `tests/security/test_cloud_deploy.py::test_service_listens_only_on_loopback_and_not_as_root`, `tests/security/test_cloud_deploy.py::test_interface_is_published_only_inside_the_tailnet` | Quien acceda a la cuenta de Tailscale o a un dispositivo de la tailnet llega a la interfaz |
+| T27 | Compromiso del servidor desde internet (SSH, servicios expuestos) | A9 | Cortafuegos que deniega todo lo entrante salvo Tailscale; SSH por Tailscale; reglas del proveedor eliminadas; actualizaciones de seguridad automáticas; el cierre no deja fuera a quien entra por IP pública | `tests/security/test_cloud_deploy.py::test_firewall_denies_all_incoming_except_tailscale` | Vulnerabilidades del propio Tailscale o del núcleo; eliminar la regla del proveedor es un paso manual |
+| T28 | Binarios alterados durante la instalación del servidor | A5 | `uv` fijado por versión y SHA-256; Docker y Tailscale desde sus repositorios apt firmados; nada se canaliza a una shell | `tests/security/test_cloud_deploy.py::test_downloads_are_pinned_and_nothing_is_piped_to_a_shell` | Se confía en las claves de firma de Docker y Tailscale |
+| T29 | Robo o abuso de las claves de API guardadas en el servidor | A6, A9 | Se introducen sin eco ni argumentos (no quedan en el historial ni en `ps`), se guardan 0600 para el usuario de servicio; claves dedicadas con límite de gasto | `tests/security/test_cloud_deploy.py::test_api_keys_are_read_without_echo_and_stored_private` | Quien sea root en el servidor puede leerlas |
+| T30 | Escalada a root a través de Docker | A2, A1 | La aplicación solo puede lanzar las acciones fijas del laboratorio; servicio sin privilegios con systemd endurecido; servidor dedicado | `tests/security/test_lab.py::test_executor_only_runs_docker`, `tests/security/test_static_policies.py::test_lab_commands_only_built_from_fixed_actions`, `tests/security/test_cloud_deploy.py::test_service_listens_only_on_loopback_and_not_as_root` | El grupo `docker` equivale a root: una ejecución remota de código en la aplicación daría control del servidor |
+| T31 | LM Studio del Mac expuesto a la red al conectarlo con el servidor | A8, A9 | LM Studio sigue en `127.0.0.1` y se publica con `tailscale serve` solo en la tailnet, en lugar de "Serve on Local Network" | Manual (guía de despliegue, §7) | Los demás dispositivos de la tailnet también llegan a él salvo que se limite con las ACL de Tailscale |
 
 ## 6. Riesgos aceptados
 
-- **Sin autenticación en la interfaz**: es local y de un solo usuario (T23).
+- **Sin autenticación en la interfaz**: es de un solo usuario y solo se llega a ella
+  desde el propio equipo o, en el servidor, desde la tailnet (T23, T26).
+- **Grupo `docker` en el servidor**: equivale a root; por eso el servidor es dedicado
+  (T30).
 - **El adversario con la cuenta del usuario** puede hacer casi todo; la defensa es la
   detección con checkpoints externos (T20).
 - **Redacción heurística**: el envío de código a proveedores externos está desactivado
@@ -104,5 +117,5 @@ no hay ningún camino desde ella hacia la terminal, la red, el alcance o el labo
 
 - Pruebas dinámicas contra entornos externos autorizados (no implementadas: el
   laboratorio solo apunta a sus propios servicios).
-- Despliegue multiusuario o en la nube.
+- Despliegue multiusuario o público en internet.
 - Defensa frente a escapes de contenedor o vulnerabilidades del propio Docker.

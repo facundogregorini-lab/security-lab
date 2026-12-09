@@ -11,9 +11,10 @@ Security Lab tiene dos objetivos con el mismo peso:
    modelos de IA **abiertos y cerrados** en tareas de seguridad: detección en código,
    clasificación, deduplicación, priorización y remediación.
 
-Fuera del alcance del MVP: despliegue público, infraestructura cloud contratada,
-multiusuario, pruebas contra hosts que no sean laboratorios locales o entornos
+Fuera del alcance del MVP: despliegue público en internet, multiusuario, pruebas contra hosts que no sean laboratorios locales o entornos
 autorizados, explotación activa y ejecución de cualquier acción propuesta por un modelo.
+Desde F8 la aplicación puede ejecutarse también en un **servidor privado en la nube**
+accesible solo por Tailscale ([DESPLIEGUE_CLOUD.md](DESPLIEGUE_CLOUD.md)).
 
 ## 2. Invariantes de seguridad
 
@@ -403,7 +404,7 @@ security-lab/
 ├── README.md · Makefile · pyproject.toml · uv.lock · .python-version      ✅
 ├── .env.example · .gitignore · .streamlit/config.toml                      ✅
 ├── config/settings.yaml                                                    ✅
-├── docs/ ARQUITECTURA.md · MODELO_AMENAZAS.md                               ✅
+├── docs/ ARQUITECTURA.md · MODELO_AMENAZAS.md · DESPLIEGUE_CLOUD.md         ✅
 ├── app/
 │   ├── main.py                       navegación de 5 secciones             ✅
 │   ├── views/ ui · dashboard · projects · experiments · findings · ai_review · lab · models_config · models_tab ✅
@@ -427,6 +428,7 @@ security-lab/
 ├── docker/lab/ compose.yaml · semgrep/rules.yml                            ✅
 ├── data/ fixtures/ ✅ · synthetic/ (generado, no versionado) ✅ · verdad de referencia en BD (F5) ✅
 ├── scripts/generate_synthetic.py                                          ✅
+├── deploy/cloud/ setup.sh · security-lab.service (servidor privado)       ✅
 └── tests/ unit/ · integration/ · security/ · llm/                          ✅
 ```
 
@@ -446,6 +448,7 @@ trabajo y presentar un resumen con lo implementado, las limitaciones y los sigui
 | **5. Experimentos y métricas** | Tres modalidades, datasets congelados, verdad de referencia, repetición, comparación y exportación | Repetición con la misma clave, aislamiento entre ejecuciones | ✅ |
 | **6. Laboratorio Docker** | Compose con Juice Shop, ZAP, Semgrep y Trivy en red interna, acciones cerradas | Red interna sin salida, argv fijo, destinos validados por `ScopeGuard` | ✅ |
 | **7. Endurecimiento** | Modelo de amenazas completo, revisión de dependencias, documentación final | Revisión de toda la batería | ✅ |
+| **8. Servidor privado en la nube** | Script de instalación en Ubuntu, servicio systemd endurecido, Tailscale (serve, SSH), cortafuegos, claves, comprobaciones y guía | Solo loopback y tailnet, Funnel nunca, cortafuegos, descargas fijadas, claves sin eco | ✅ |
 
 ### 9.1 Registro de la fase 0
 
@@ -714,3 +717,33 @@ trabajo y presentar un resumen con lo implementado, las limitaciones y los sigui
   - Pruebas dinámicas contra entornos externos autorizados: no implementadas.
   - La revisión de dependencias e imágenes no es continua: `make audit-deps` y
     actualizar digests son pasos manuales.
+
+### 9.9 Registro de la fase 8
+
+- **Implementado:**
+  - `deploy/cloud/setup.sh` (Ubuntu 24.04) con subcomandos `instalar` (actualizaciones
+    automáticas, Docker y Tailscale desde repositorios firmados, `uv` verificado por
+    SHA-256, usuario de servicio sin shell, copia en `/opt/security-lab`, servicio),
+    `tailscale` (`tailscale up --ssh` y `tailscale serve` hacia `127.0.0.1:8501`),
+    `cerrar` (ufw: todo lo entrante denegado salvo Tailscale; se niega si la sesión llega
+    por la IP pública), `clave` (sin eco, 0600), `comprobar` y `checkpoint`.
+  - `deploy/cloud/security-lab.service`: Streamlit en `127.0.0.1`, usuario
+    `securitylab`, `NoNewPrivileges`, `ProtectSystem=full`, `UMask=0077` y más.
+  - Modelos: no se amplió la política de URL (el rango `100.64.0.0/10` de Tailscale
+    sigue prohibido porque algunas nubes sirven ahí sus metadatos). LM Studio y otros
+    servidores de la tailnet se conectan por `https://nombre.tu-red.ts.net`, que la
+    política ya admite como *servidor propio*.
+  - Guía [DESPLIEGUE_CLOUD.md](DESPLIEGUE_CLOUD.md) y amenazas T26–T31 en el modelo.
+- **Verificado:** la interfaz funciona completa detrás de un proxy inverso con otro
+  nombre de host (navegador real, WebSocket incluido); la instalación de la aplicación
+  como usuario de servicio, el arranque con el comando del servicio (solo escucha en
+  127.0.0.1), un escaneo real de Semgrep con ese usuario y `UMask` 0077, el guardado de
+  claves, la detección de sesión por Tailscale, el checkpoint y `shellcheck` sin avisos.
+  No se pudo probar aquí lo que exige una máquina virtual real: systemd como PID 1,
+  `tailscale up/serve` y ufw.
+- **Tests:** 271 en total (5 nuevos): servicio solo en loopback y sin root, publicación
+  solo en la tailnet y Funnel nunca, cortafuegos, descargas fijadas sin `| sh`, claves
+  sin eco y privadas.
+- **Limitaciones:** el grupo `docker` equivale a root en el servidor (por eso debe ser
+  dedicado); quien entre en la tailnet llega a la interfaz; borrar la regla de SSH del
+  proveedor es manual; la actualización (`git pull` + `instalar`) es manual.

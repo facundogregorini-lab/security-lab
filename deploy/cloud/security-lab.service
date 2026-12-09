@@ -1,0 +1,38 @@
+# Security Lab en un servidor privado. Lo instala `deploy/cloud/setup.sh instalar`.
+#
+# La interfaz solo escucha en 127.0.0.1: nunca en una IP pública. Se llega a ella a
+# través de `tailscale serve`, que la publica con https únicamente dentro de tu red
+# privada de Tailscale (tailnet). No usar `tailscale funnel`: la expondría a internet.
+[Unit]
+Description=Security Lab (solo local; publicado en la tailnet con tailscale serve)
+After=network-online.target docker.service
+Wants=network-online.target docker.service
+
+[Service]
+Type=simple
+User=securitylab
+Group=securitylab
+WorkingDirectory=/opt/security-lab
+Environment=HOME=/var/lib/securitylab
+Environment=SECURITY_LAB_HOME=/var/lib/securitylab/.security-lab
+ExecStart=/opt/security-lab/.venv/bin/streamlit run app/main.py --server.address 127.0.0.1 --server.port 8501 --server.headless true
+Restart=on-failure
+RestartSec=5
+UMask=0077
+
+# Endurecimiento del proceso.
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target
