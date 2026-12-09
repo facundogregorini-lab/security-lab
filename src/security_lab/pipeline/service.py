@@ -58,6 +58,21 @@ class PipelineError(RuntimeError):
 
 
 @dataclass(frozen=True)
+class CostEstimate:
+    """Estimación previa a una ejecución (ver :meth:`AIPipeline.estimate`)."""
+
+    calls: int
+    tokens_in: int
+    tokens_out_max: int
+    cost_usd_max: float
+    priced: bool  # False: el modelo no tiene precios configurados (coste desconocido o 0)
+
+
+# Caracteres que añaden a cada llamada las instrucciones y los delimitadores de contenido.
+_CALL_OVERHEAD = 600
+
+
+@dataclass(frozen=True)
 class RunView:
     id: int
     project_id: int
@@ -248,6 +263,85 @@ class AIPipeline:
         self._triage_batch = triage_batch
         self._code_budget = code_budget
 
+    def _plan(
+        self, project_id: int, model_id: int, mode: ExperimentMode, code_root: str | None
+    ) -> tuple[ModelConfigView, list[AITask]]:
+        """Valida la petición y decide qué tareas se ejecutan (común a run y estimate)."""
+        model = self._models.get(model_id)
+        if model is None:
+            raise PipelineError("El modelo no existe")
+        if not model.enabled:
+            raise PipelineError(f"El modelo '{model.name}' está desactivado")
+        if mode == ExperimentMode.TOOLS_ONLY:
+            raise PipelineError("La modalidad 'solo herramientas' no usa IA")
+        if mode == ExperimentMode.AI_CODE_REVIEW and not code_root:
+            raise PipelineError("La revisión de código necesita una ruta autorizada")
+        with self._sessions() as s:
+            if s.get(Project, project_id) is None:
+                raise PipelineError("El proyecto no existe")
+        tasks: list[AITask] = []
+        if mode == ExperimentMode.TOOLS_PLUS_AI:
+            tasks.append(AITask.TRIAGE)
+        if code_root:
+            tasks.append(AITask.CODE_REVIEW)
+            if not model.allow_source_code:
+                raise PipelineError(
+                    f"El modelo '{model.name}' no tiene permitido recibir código fuente"
+                )
+        return model, tasks
+
+    def estimate(
+        self,
+        *,
+        actor: str,
+        project_id: int,
+        model_id: int,
+        mode: ExperimentMode,
+        code_root: str | None = None,
+        scan_ids: frozenset[int] | None = None,
+    ) -> CostEstimate:
+        """Estima llamadas, tokens y coste de :meth:`run` sin llamar al modelo.
+
+        Usa los mismos lotes que la ejecución real y aproxima los tokens de entrada como
+        caracteres / 4 más el prompt de sistema. El coste es una **cota superior**: supone
+        que cada respuesta usa todo ``max_output_tokens``. No cuenta reintentos ni caché.
+        """
+        model, tasks = self._plan(project_id, model_id, mode, code_root)
+        opts = _RunOpts(scan_ids, True)
+        calls = 0
+        chars = 0
+        if AITask.TRIAGE in tasks:
+            system = len(load_prompt(AITask.TRIAGE).system)
+            with self._sessions() as s:
+                rows = list(s.scalars(_tool_findings(project_id, opts)))
+                lines = [
+                    len(json.dumps(self._finding_for_model("H0", f, model), ensure_ascii=False))
+                    for f in rows
+                ]
+            for start in range(0, len(lines), self._triage_batch):
+                calls += 1
+                chars += system + sum(lines[start : start + self._triage_batch]) + _CALL_OVERHEAD
+        if AITask.CODE_REVIEW in tasks and code_root:
+            system = len(load_prompt(AITask.CODE_REVIEW).system)
+            snapshot = self._reader.collect(project_id, code_root, actor)
+            for batch in self._code_batches(snapshot):
+                calls += 1
+                # Cada línea numerada añade unos 8 caracteres ("  123 | ").
+                text = sum(len(t) + 8 * (t.count("\n") + 1) for _, _, t in batch)
+                chars += system + text + _CALL_OVERHEAD
+        tokens_in = chars // 4
+        tokens_out = calls * model.params.max_output_tokens
+        cost = (
+            tokens_in * model.price_in_per_mtok + tokens_out * model.price_out_per_mtok
+        ) / 1_000_000
+        return CostEstimate(
+            calls=calls,
+            tokens_in=tokens_in,
+            tokens_out_max=tokens_out,
+            cost_usd_max=round(cost, 6),
+            priced=bool(model.price_in_per_mtok or model.price_out_per_mtok),
+        )
+
     # ================================================================== ejecución
     def run(
         self,
@@ -267,28 +361,7 @@ class AIPipeline:
         medir la variación entre repeticiones.
         """
         opts = _RunOpts(scan_ids, use_cache)
-        model = self._models.get(model_id)
-        if model is None:
-            raise PipelineError("El modelo no existe")
-        if not model.enabled:
-            raise PipelineError(f"El modelo '{model.name}' está desactivado")
-        if mode == ExperimentMode.TOOLS_ONLY:
-            raise PipelineError("La modalidad 'solo herramientas' no usa IA")
-        if mode == ExperimentMode.AI_CODE_REVIEW and not code_root:
-            raise PipelineError("La revisión de código necesita una ruta autorizada")
-        with self._sessions() as s:
-            if s.get(Project, project_id) is None:
-                raise PipelineError("El proyecto no existe")
-
-        tasks: list[AITask] = []
-        if mode == ExperimentMode.TOOLS_PLUS_AI:
-            tasks.append(AITask.TRIAGE)
-        if code_root:
-            tasks.append(AITask.CODE_REVIEW)
-            if not model.allow_source_code:
-                raise PipelineError(
-                    f"El modelo '{model.name}' no tiene permitido recibir código fuente"
-                )
+        model, tasks = self._plan(project_id, model_id, mode, code_root)
         prompts = {t: load_prompt(t) for t in tasks}
 
         # Se lee el código antes de crear la ejecución: una ruta no autorizada no cuenta

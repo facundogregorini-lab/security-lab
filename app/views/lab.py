@@ -232,7 +232,9 @@ def _report(run: LabRunView | None) -> None:
             icon=":material/check_circle:",
         )
     else:
-        st.error(f"{ACTION_LABEL[run.action]}: {run.error or 'falló'}", icon=":material/error:")
+        st.error(
+            f"{ACTION_LABEL[run.action]}: {ui.md(run.error or 'falló')}", icon=":material/error:"
+        )
 
 
 # --------------------------------------------------------------------------- historial

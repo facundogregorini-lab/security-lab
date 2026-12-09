@@ -5,7 +5,7 @@ PID := var/streamlit.pid
 LOG := var/streamlit.log
 URL := http://localhost:8501
 
-.PHONY: help install start stop restart status open logs run test test-security lint typecheck check verify-audit checkpoint synthetic lab-prepare lab-up lab-down
+.PHONY: help install start stop restart status open logs run test test-security lint typecheck check verify-audit checkpoint synthetic lab-prepare lab-up lab-down audit-deps
 
 help:
 	@echo "make install       Instala dependencias e inicializa la base de datos"
@@ -24,6 +24,7 @@ help:
 	@echo "make lab-prepare   Descarga las imágenes del laboratorio y la base de Trivy (con internet)"
 	@echo "make lab-up        Arranca Juice Shop en la red aislada del laboratorio"
 	@echo "make lab-down      Detiene el laboratorio"
+	@echo "make audit-deps    Busca vulnerabilidades conocidas en las dependencias (con internet)"
 
 install:
 	@command -v uv >/dev/null || { echo "Falta uv. Instálalo con: brew install uv"; exit 1; }
@@ -96,3 +97,10 @@ lab-up:
 
 lab-down:
 	uv run security-lab lab-down
+
+# Exporta las versiones exactas de uv.lock y las contrasta con la base de datos de
+# vulnerabilidades de PyPI (OSV). No instala nada en el entorno del proyecto.
+audit-deps:
+	@mkdir -p var
+	uv export --frozen --no-hashes --no-emit-project --quiet > var/requirements-audit.txt
+	uvx pip-audit==2.10.1 --no-deps --disable-pip -r var/requirements-audit.txt

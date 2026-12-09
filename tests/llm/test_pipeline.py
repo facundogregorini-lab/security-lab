@@ -413,3 +413,47 @@ def test_suggestions_are_immutable_in_db(llm_ctx: AppContext, spy: Spy) -> None:
     finally:
         con.rollback()
         con.close()
+
+
+def test_cost_estimate_matches_run_without_calling_the_model(
+    llm_ctx: AppContext, spy: Spy, tmp_path: Path
+) -> None:
+    pid = _project(llm_ctx)
+    root = _source(llm_ctx, pid, tmp_path)
+    model_id = _model(llm_ctx, price_in_per_mtok=3.0, price_out_per_mtok=15.0)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return _reply(_triage_all(request)) if _is_triage(request) else _code_reply(request)
+
+    spy.handler = handler
+    est = llm_ctx.ai.estimate(
+        actor="ana",
+        project_id=pid,
+        model_id=model_id,
+        mode=ExperimentMode.TOOLS_PLUS_AI,
+        code_root=str(root),
+    )
+    assert spy.requests == []  # estimar no llama al modelo
+    assert est.priced and est.calls > 1 and est.cost_usd_max > 0
+
+    run = llm_ctx.ai.run(
+        actor="ana",
+        project_id=pid,
+        model_id=model_id,
+        mode=ExperimentMode.TOOLS_PLUS_AI,
+        code_root=str(root),
+        use_cache=False,
+    )
+    assert run.calls == est.calls == len(spy.requests)
+    sent_tokens = sum(len(_body_text(r)) for r in spy.requests) // 4
+    assert 0.5 * sent_tokens <= est.tokens_in <= 2 * sent_tokens
+    assert est.cost_usd_max >= run.cost_usd
+
+    # Sin precios configurados el coste es desconocido, no "gratis".
+    free = llm_ctx.ai.estimate(
+        actor="ana",
+        project_id=pid,
+        model_id=_model(llm_ctx, name="Sin precio"),
+        mode=ExperimentMode.TOOLS_PLUS_AI,
+    )
+    assert not free.priced and free.cost_usd_max == 0

@@ -277,17 +277,17 @@ def _do_import(
             allow_duplicate=allow_dup,
         )
     except DuplicateImportError:
-        st.info(f"{name}: ya estaba importado.", icon=":material/info:")
+        st.info(f"{ui.md(name)}: ya estaba importado.", icon=":material/info:")
     except ReportImportError as exc:
-        st.error(f"{name}: {exc}", icon=":material/error:")
+        st.error(f"{ui.md(name)}: {ui.md(exc)}", icon=":material/error:")
     else:
         extra = f" · {res.merged_in_file} repetidos fusionados" if res.merged_in_file else ""
         st.success(
-            f"{name}: {res.imported} hallazgos de {res.tool} ({res.format}){extra}",
+            f"{ui.md(name)}: {res.imported} hallazgos de {res.tool} ({res.format}){extra}",
             icon=":material/check_circle:",
         )
         for w in res.warnings:
-            st.warning(f"{name}: {w}")
+            st.warning(f"{ui.md(name)}: {ui.md(w)}")
 
 
 # --------------------------------------------------------------------------- informes

@@ -197,11 +197,11 @@ def _model_card(ctx: AppContext, m: ModelConfigView, usage: Any) -> None:
                 st.success(
                     f"Responde correctamente · {result.latency_ms} ms · "
                     f"{result.tokens_in + result.tokens_out} tokens · "
-                    f"modelo informado: {result.model_reported}",
+                    f"modelo informado: {ui.md(result.model_reported)}",
                     icon=":material/check_circle:",
                 )
             else:
-                st.error(f"Sin respuesta válida: {result.error}", icon=":material/error:")
+                st.error(f"Sin respuesta válida: {ui.md(result.error)}", icon=":material/error:")
         label = "Desactivar" if m.enabled else "Activar"
         if b2.button(label, key=f"toggle-{m.id}"):
             ctx.models.set_enabled(current_user(), m.id, not m.enabled)

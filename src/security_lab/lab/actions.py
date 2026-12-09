@@ -6,6 +6,7 @@ fijada, o una ruta autorizada). Ninguna acepta texto libre del modelo ni de la p
 
 Endurecimiento común de los contenedores de herramientas:
 ``--rm``, ``--cap-drop ALL``, ``no-new-privileges``, límites de memoria, CPU y procesos,
+sistema de archivos en solo lectura (``--read-only`` con ``/tmp`` en memoria),
 el código montado en solo lectura y red ``none`` (Semgrep, Trivy) o la red interna del
 laboratorio (ZAP), con el destino resuelto a la IP fijada (``--add-host``).
 """
@@ -76,6 +77,11 @@ HARDENING = (
     "512",
     "--cpus",
     "2",
+    # Sistema de archivos del contenedor en solo lectura: solo se escribe en /tmp (tmpfs
+    # en memoria, sin setuid ni dispositivos) y en los montajes explícitos de salida.
+    "--read-only",
+    "--tmpfs",
+    "/tmp:rw,nosuid,nodev,size=512m",  # noqa: S108 (ruta dentro del contenedor)
 )
 
 _BAD_PATH_CHARS = (",", ":", "\n", "\r", "\x00", "=")
@@ -176,6 +182,9 @@ def zap_command(target: LabTarget, out_dir: Path, *, active: bool) -> CommandSpe
             LAB_NETWORK,
             "--add-host",
             f"{target.host}:{target.ip}",
+            # ZAP guarda su configuración en el HOME del usuario zap (UID 1000).
+            "--tmpfs",
+            "/home/zap:rw,nosuid,nodev,size=512m,uid=1000,gid=1000",
             *_mount(out_dir, "/zap/wrk", readonly=False),
             ZAP_IMAGE,
             script,
@@ -203,6 +212,8 @@ def semgrep_command(src: Path, out_dir: Path) -> CommandSpec:
             "2g",
             "--network",
             "none",
+            "--env",
+            "HOME=/tmp",  # Semgrep crea ~/.semgrep: va al tmpfs
             *_mount(src, "/src", readonly=True),
             *_mount(SEMGREP_RULES_DIR, "/rules", readonly=True),
             *_mount(out_dir, "/out", readonly=False),

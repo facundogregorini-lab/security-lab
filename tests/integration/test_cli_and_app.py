@@ -175,7 +175,7 @@ def test_models_section_flow(env_home: Path, monkeypatch: pytest.MonkeyPatch) ->
     # Probar un modelo sin clave no abre la red y muestra el error.
     next(b for b in at.button if b.label == "Probar").click().run()
     assert not at.exception, at.exception
-    assert any("MISSING_TEST_KEY" in e.value for e in at.error)
+    assert any("MISSING_TEST_KEY" in e.value.replace("\\", "") for e in at.error)
 
 
 def test_ai_review_tab_flow(env_home: Path) -> None:
@@ -289,3 +289,92 @@ def test_lab_tab_requests_scope(env_home: Path) -> None:
     assert [e.kind for e in envs] == [EnvironmentKind.LAB]
     assert ctx.scope.list_entries(pid) == []  # sin aprobación humana no hay alcance
     assert ctx.lab.list_runs() == []
+
+
+def test_finding_detail_escapes_report_content(env_home: Path) -> None:
+    """Un informe es dato no confiable: su HTML nunca se interpreta en la interfaz."""
+    import json
+
+    from security_lab.context import build_context
+    from security_lab.services.findings import FindingFilter
+
+    ctx = build_context()
+    pid = ctx.projects.create_project("ana", "Juice Shop").id
+    payload = '<img src=x onerror="alert(1)"><script>alert(2)</script>'
+    report = {
+        "version": "1.95.0",
+        "results": [
+            {
+                "check_id": f"regla-{payload}",
+                "path": "routes/login.ts",
+                "start": {"line": 10, "col": 1},
+                "end": {"line": 10, "col": 20},
+                "extra": {
+                    "message": f"Mensaje {payload}",
+                    "severity": "ERROR",
+                    "lines": f"código {payload}",
+                    "metadata": {
+                        "cwe": [f"CWE-89: {payload}"],
+                        "references": [f"javascript:alert(3)//{payload}"],
+                    },
+                },
+            }
+        ],
+    }
+    ctx.findings.import_report(
+        actor="ana", project_id=pid, filename="x.json", data=json.dumps(report).encode()
+    )
+    (finding,) = ctx.findings.list_findings(FindingFilter(project_id=pid))
+    script = (
+        "import sys\n"
+        f"sys.path.insert(0, {str(REPO_ROOT / 'app')!r})\n"
+        "from views import ui, findings\n"
+        "from security_lab.context import build_context\n"
+        "from security_lab.services.findings import FindingFilter\n"
+        "ui.inject_css()\n"
+        f"f = build_context().findings.list_findings(FindingFilter(project_id={pid}))[0]\n"
+        "findings._detail(f)\n"
+    )
+    at = AppTest.from_string(script, default_timeout=30)
+    at.run()
+    assert not at.exception, at.exception
+    html = _html(at)
+    assert finding.title and "&lt;script&gt;" in html
+    for raw in ("<script", "<img", 'onerror="', "href="):
+        assert raw not in html, raw
+
+
+def test_priced_run_requires_cost_confirmation(env_home: Path) -> None:
+    """Con un modelo de pago, la interfaz muestra el coste y no ejecuta sin confirmar."""
+    from security_lab.context import build_context
+    from security_lab.domain.enums import ProviderKind, ProviderTrust
+    from security_lab.services.models import ModelInput
+    from security_lab.synthetic import generate
+
+    ctx = build_context()
+    pid = ctx.projects.create_project("ana", "Juice Shop").id
+    for name, data in generate(42).files.items():
+        ctx.findings.import_report(actor="ana", project_id=pid, filename=name, data=data)
+    ctx.models.create(
+        "ana",
+        ModelInput(
+            name="Remoto de pago",
+            provider_kind=ProviderKind.OLLAMA,
+            model_name="qwen2.5-coder:32b",
+            trust=ProviderTrust.LOCAL,
+            price_in_per_mtok=3.0,
+            price_out_per_mtok=15.0,
+        ),
+    )
+    at = AppTest.from_string(_view_script("findings"), default_timeout=30)
+    at.run()
+    at.button(key="ai_run_btn").click().run()
+    assert not at.exception, at.exception
+    assert any("Coste máximo estimado" in w.value for w in at.warning)
+    assert ctx.ai.list_runs(pid) == []  # nada se ejecutó todavía
+    assert any(b.label == "Confirmar y ejecutar" for b in at.button)
+
+    at.button(key="ai_cancel_btn").click().run()
+    assert not at.exception, at.exception
+    assert not any("Coste máximo estimado" in w.value for w in at.warning)
+    assert ctx.ai.list_runs(pid) == []

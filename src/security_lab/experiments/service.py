@@ -17,7 +17,7 @@ import io
 import json
 import statistics
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -61,7 +61,7 @@ from security_lab.experiments.metrics import (
     compute,
 )
 from security_lab.lab.runner import LabRunner
-from security_lab.pipeline.service import AIPipeline, PipelineError
+from security_lab.pipeline.service import AIPipeline, CostEstimate, PipelineError
 from security_lab.policies.audit import AuditLog
 from security_lab.policies.readonly_fs import ReadOnlySourceReader, SourceAccessError
 from security_lab.services._time import now_iso
@@ -416,6 +416,37 @@ class ExperimentService:
         if exp is None:
             raise ExperimentError("El experimento no existe")
         return [self._run_once(actor, exp) for _ in range(repetitions)]
+
+    def estimate(
+        self, *, actor: str, experiment_id: int, repetitions: int = 1
+    ) -> CostEstimate | None:
+        """Coste estimado de ``repetitions`` ejecuciones; ``None`` si no usa IA."""
+        if not 1 <= repetitions <= MAX_REPETITIONS:
+            raise ExperimentError(f"Entre 1 y {MAX_REPETITIONS} repeticiones")
+        exp = self.get(experiment_id)
+        if exp is None:
+            raise ExperimentError("El experimento no existe")
+        if exp.mode == ExperimentMode.TOOLS_ONLY or exp.model_config_id is None:
+            return None
+        try:
+            one = self._ai.estimate(
+                actor=actor,
+                project_id=exp.project_id,
+                model_id=exp.model_config_id,
+                mode=exp.mode,
+                code_root=exp.code_root or None,
+                scan_ids=frozenset(exp.scan_ids),
+            )
+        except (PipelineError, SourceAccessError) as exc:
+            raise ExperimentError(str(exc)) from exc
+        # Las repeticiones no usan caché: cada una paga sus llamadas.
+        return replace(
+            one,
+            calls=one.calls * repetitions,
+            tokens_in=one.tokens_in * repetitions,
+            tokens_out_max=one.tokens_out_max * repetitions,
+            cost_usd_max=round(one.cost_usd_max * repetitions, 6),
+        )
 
     def _run_once(self, actor: str, exp: ExperimentView) -> ExperimentRunView:
         with self._sessions.begin() as s:

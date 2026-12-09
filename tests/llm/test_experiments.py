@@ -265,3 +265,32 @@ def test_rating_and_export(llm_ctx: AppContext) -> None:
     actions = {e.action for e in llm_ctx.audit.recent(200, action_prefix="experiment.")}
     assert {"experiment.create", "experiment.run_finish", "experiment.rate"} <= actions
     assert "experiment.export" in actions
+
+
+def test_estimate_scales_with_repetitions(llm_ctx: AppContext, spy: Spy) -> None:
+    pid = _project(llm_ctx)
+    gt, scans = _gt(llm_ctx, pid), _scans(llm_ctx, pid)
+    model = _model(llm_ctx, price_in_per_mtok=3.0, price_out_per_mtok=15.0)
+    exp = llm_ctx.experiments.create(
+        actor="ana",
+        project_id=pid,
+        name="Con IA",
+        mode=ExperimentMode.TOOLS_PLUS_AI,
+        model_id=model,
+        ground_truth_id=gt,
+        scan_ids=scans,
+    )
+    one = llm_ctx.experiments.estimate(actor="ana", experiment_id=exp.id, repetitions=1)
+    three = llm_ctx.experiments.estimate(actor="ana", experiment_id=exp.id, repetitions=3)
+    assert one is not None and three is not None and one.priced
+    assert three.calls == 3 * one.calls and three.cost_usd_max >= 3 * one.cost_usd_max - 1e-6
+    baseline = llm_ctx.experiments.create(
+        actor="ana",
+        project_id=pid,
+        name="Base",
+        mode=ExperimentMode.TOOLS_ONLY,
+        ground_truth_id=gt,
+        scan_ids=scans,
+    )
+    assert llm_ctx.experiments.estimate(actor="ana", experiment_id=baseline.id) is None
+    assert spy.requests == []

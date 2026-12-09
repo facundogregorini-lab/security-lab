@@ -40,7 +40,7 @@ from security_lab.lab.actions import (
     zap_command,
 )
 from security_lab.lab.executor import ExecResult, Executor
-from security_lab.lab.images import JUICE_SHOP_IMAGE, LAB_SERVICES, TOOL_IMAGES
+from security_lab.lab.images import JUICE_SHOP_IMAGE, LAB_SERVICES, TOOL_IMAGES, image_version
 from security_lab.policies.audit import AuditLog
 from security_lab.policies.redaction import redact_text
 from security_lab.policies.scope_guard import ScopeGuard, parse_target_url
@@ -323,7 +323,7 @@ class LabRunner:
         error = "" if status == "completed" else _error_text(result)
         scan_id = None
         if status == "completed" and spec.output_file and out_dir is not None and project_id:
-            scan_id, error = self._import(actor, project_id, out_dir / spec.output_file)
+            scan_id, error = self._import(actor, project_id, out_dir / spec.output_file, spec.tool)
             if scan_id is None:
                 status = "failed"
 
@@ -352,7 +352,9 @@ class LabRunner:
         )
         return view
 
-    def _import(self, actor: str, project_id: int, report: Path) -> tuple[int | None, str]:
+    def _import(
+        self, actor: str, project_id: int, report: Path, tool: str
+    ) -> tuple[int | None, str]:
         if report.is_symlink() or not report.is_file():
             return None, "La herramienta no generó el informe esperado"
         if report.stat().st_size > MAX_REPORT_BYTES:
@@ -365,6 +367,7 @@ class LabRunner:
                 data=report.read_bytes(),
                 source="lab",
                 allow_duplicate=True,
+                fallback_tool_version=image_version(TOOL_IMAGES.get(tool, "")),
             )
         except ReportImportError as exc:
             return None, f"No se pudo importar el informe: {exc}"

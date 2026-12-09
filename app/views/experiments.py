@@ -19,6 +19,7 @@ from security_lab.experiments.service import (
 from security_lab.services.projects import ProjectView
 from security_lab.synthetic import ground_truth
 from views import ui
+from views.ai_review import cost_note
 from views.common import current_user, get_context
 
 MODE_LABEL = {
@@ -222,29 +223,40 @@ def _experiments(ctx: AppContext, exps: list[ExperimentView]) -> None:
         c1, c2 = st.columns([1, 3])
         with c1:
             reps = st.number_input("Repeticiones", 1, MAX_REPETITIONS, 1, key=f"exp_reps_{exp.id}")
+        pending_key = f"exp_pending_{exp.id}"
+        pending = st.session_state.get(pending_key)
+        if pending is not None and pending[0] != int(reps):
+            pending = st.session_state[pending_key] = None  # cambiaron las repeticiones
         with c2:
             st.write("")
             st.write("")
-            run_clicked = st.button(
+            run_clicked = pending is None and st.button(
                 "Ejecutar", type="primary", icon=":material/play_arrow:", key=f"exp_run_{exp.id}"
             )
         if run_clicked:
-            with st.spinner("Ejecutando…"):
-                try:
-                    done = ctx.experiments.run(
-                        actor=current_user(), experiment_id=exp.id, repetitions=int(reps)
-                    )
-                except ExperimentError as exc:
-                    st.error(str(exc))
-                else:
-                    failed = [r for r in done if r.status != "completed"]
-                    if failed:
-                        st.warning(
-                            f"{len(failed)} de {len(done)} ejecuciones fallaron: {failed[0].error}",
-                            icon=":material/warning:",
-                        )
-                    else:
-                        st.success(f"{len(done)} ejecuciones terminadas.", icon=":material/check:")
+            try:
+                est = ctx.experiments.estimate(
+                    actor=current_user(), experiment_id=exp.id, repetitions=int(reps)
+                )
+            except ExperimentError as exc:
+                st.error(ui.md(exc))
+            else:
+                if est is not None and est.priced:
+                    # El coste se muestra antes; la ejecución exige confirmarlo.
+                    st.session_state[pending_key] = (int(reps), est)
+                    st.rerun()
+                if est is not None:
+                    st.caption(cost_note(est))
+                _run_experiment(ctx, exp.id, int(reps))
+        elif pending is not None:
+            st.warning(cost_note(pending[1]), icon=":material/payments:")
+            b1, b2 = st.columns([1, 4])
+            if b1.button("Confirmar y ejecutar", type="primary", key=f"exp_confirm_{exp.id}"):
+                st.session_state[pending_key] = None
+                _run_experiment(ctx, exp.id, int(reps))
+            if b2.button("Cancelar", key=f"exp_cancel_{exp.id}"):
+                st.session_state[pending_key] = None
+                st.rerun()
     runs = ctx.experiments.runs(exp.id)
     if not runs:
         return
@@ -255,6 +267,25 @@ def _experiments(ctx: AppContext, exps: list[ExperimentView]) -> None:
         key=f"exp_runs_{exp.id}",
     )
     _run_detail(ctx, runs)
+
+
+def _run_experiment(ctx: AppContext, experiment_id: int, reps: int) -> None:
+    with st.spinner("Ejecutando…"):
+        try:
+            done = ctx.experiments.run(
+                actor=current_user(), experiment_id=experiment_id, repetitions=reps
+            )
+        except ExperimentError as exc:
+            st.error(ui.md(exc))
+            return
+    failed = [r for r in done if r.status != "completed"]
+    if failed:
+        st.warning(
+            f"{len(failed)} de {len(done)} ejecuciones fallaron: {ui.md(failed[0].error)}",
+            icon=":material/warning:",
+        )
+    else:
+        st.success(f"{len(done)} ejecuciones terminadas.", icon=":material/check:")
 
 
 def _run_row(r: ExperimentRunView) -> dict[str, object]:
@@ -446,7 +477,7 @@ def _new(ctx: AppContext, project: ProjectView) -> None:
             except ExperimentError as exc:
                 st.error(str(exc))
             else:
-                st.toast(f"Experimento «{created.name}» creado: ejecútalo en Experimentos.")
+                st.toast(f"Experimento «{ui.md(created.name)}» creado: ejecútalo en Experimentos.")
                 st.rerun()
 
 
@@ -524,7 +555,7 @@ def _add_gt(ctx: AppContext, project_id: int, data: bytes, source: str) -> None:
     except ExperimentError as exc:
         st.error(str(exc))
     else:
-        st.toast(f"Verdad de referencia «{gt.name}» ({gt.vuln_count} vulnerabilidades).")
+        st.toast(f"Verdad de referencia «{ui.md(gt.name)}» ({gt.vuln_count} vulnerabilidades).")
         st.rerun()
 
 

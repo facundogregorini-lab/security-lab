@@ -11,6 +11,7 @@ from security_lab.context import AppContext
 from security_lab.importers import ImportLimits, ReportImportError, detect_and_parse
 from security_lab.services.findings import FindingFilter, csv_safe, md_safe
 from security_lab.synthetic import FAKE_JWT, FAKE_OPENAI_KEY, INJECTION_TEXT, generate
+from tests.conftest import REPO_ROOT
 
 pytestmark = pytest.mark.security
 
@@ -127,3 +128,19 @@ def test_csv_formula_injection_neutralized(value: str) -> None:
 def test_markdown_escaping() -> None:
     out = md_safe("<script>alert(1)</script> | col\nfila")
     assert "<script>" not in out and "\\|" in out and "\n" not in out
+    # Ni imágenes ni enlaces: el visor del informe no debe cargar recursos remotos.
+    for hostile in ("![x](http://evil.example/b.png)", "[a](javascript:alert(1))", "\\![x](y)"):
+        out = md_safe(hostile)
+        assert "](" not in out.replace("\\]", ""), out
+
+
+def test_ui_markdown_text_is_literal() -> None:
+    """Lo que la interfaz muestra con componentes Markdown no puede formar enlaces."""
+    import sys
+
+    sys.path.insert(0, str(REPO_ROOT / "app"))
+    from views import ui
+
+    out = ui.md("fallo ![x](http://evil.example/b.png) $x$ :red[a] **n**\nlínea")
+    for raw in ("![", "](", "$x$", ":red[", "**", "\n"):
+        assert raw not in out, raw

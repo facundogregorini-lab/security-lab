@@ -398,9 +398,9 @@ def _check_tab(ctx: AppContext, project: ProjectView) -> None:
             else:
                 decision = ctx.guard.check_url(project.id, target, test, actor=current_user())
             if decision.allowed:
-                st.success(f"Permitido · {decision.reason}", icon=":material/verified_user:")
+                st.success(f"Permitido · {ui.md(decision.reason)}", icon=":material/verified_user:")
             else:
-                st.error(f"Denegado · {decision.reason}", icon=":material/gpp_bad:")
+                st.error(f"Denegado · {ui.md(decision.reason)}", icon=":material/gpp_bad:")
             if decision.pinned_ips:
                 st.html(
                     f'<div class="sl-muted">IP resueltas (la prueba usará solo estas): '

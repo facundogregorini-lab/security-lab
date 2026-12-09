@@ -1,7 +1,9 @@
 """Componentes visuales compartidos.
 
-Todo dato variable que se inserta en HTML pasa por ``html.escape``: los nombres de
-proyectos, destinos y motivos los escribe el usuario o vienen de informes externos.
+Todo dato variable que se inserta en HTML pasa por ``html.escape``, y todo dato variable
+que se muestra con un componente que interpreta Markdown (``st.caption``, ``st.error``…)
+pasa por :func:`md`: los nombres de proyectos, destinos y motivos los escribe el usuario
+o vienen de informes externos, de herramientas o del modelo.
 """
 
 from __future__ import annotations
@@ -85,6 +87,14 @@ def stat(label: str, value: object, hint: str = "") -> None:
         f'<div class="sl-stat"><div class="sl-stat-label">{escape(label)}</div>'
         f'<div class="sl-stat-value">{escape(str(value))}</div>{hint_html}</div>'
     )
+
+
+_MD_SPECIAL = frozenset("\\`*_{}[]()#+-.!|<>~$:")
+
+
+def md(text: object) -> str:
+    """Texto literal para Markdown: sin enlaces, imágenes, fórmulas ni formato."""
+    return "".join("\\" + c if c in _MD_SPECIAL else c for c in str(text)).replace("\n", " ")
 
 
 def badge(text: str, tone: Tone = "neutral") -> str:

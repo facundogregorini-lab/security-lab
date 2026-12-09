@@ -15,7 +15,7 @@ from security_lab.domain.ai import Attribution, SuggestionKind, SuggestionStatus
 from security_lab.domain.enums import ExperimentMode
 from security_lab.domain.scope import ActorKind, ScopeKind, TestType
 from security_lab.llm.core import ModelConfigView
-from security_lab.pipeline.service import PipelineError, SuggestionView
+from security_lab.pipeline.service import CostEstimate, PipelineError, SuggestionView
 from security_lab.policies.readonly_fs import SourceAccessError
 from security_lab.services.projects import ProjectView
 from security_lab.services.scope import ScopeError
@@ -98,20 +98,24 @@ def _launch(ctx: AppContext, project: ProjectView) -> None:
                 st.caption("No hay rutas de código autorizadas para este proyecto.")
         if code_root and not model.allow_source_code:
             st.warning(
-                f"El modelo «{model.name}» no tiene permitido recibir código fuente.",
+                f"El modelo «{ui.md(model.name)}» no tiene permitido recibir código fuente.",
                 icon=":material/lock:",
             )
         st.caption(_scope_note(mode, code_root))
-        if st.button(
-            "Ejecutar",
-            type="primary",
-            icon=":material/play_arrow:",
-            key="ai_run_btn",
-            disabled=mode == ExperimentMode.AI_CODE_REVIEW and not code_root,
-        ):
-            with st.spinner("Consultando al modelo…"):
+        key = (model.id, mode.value, code_root or "")
+        pending = st.session_state.get("ai_pending")
+        if pending is not None and pending[0] != key:
+            pending = st.session_state["ai_pending"] = None  # cambió la configuración
+        if pending is None:
+            if st.button(
+                "Ejecutar",
+                type="primary",
+                icon=":material/play_arrow:",
+                key="ai_run_btn",
+                disabled=mode == ExperimentMode.AI_CODE_REVIEW and not code_root,
+            ):
                 try:
-                    run = ctx.ai.run(
+                    est = ctx.ai.estimate(
                         actor=current_user(),
                         project_id=project.id,
                         model_id=model.id,
@@ -119,20 +123,72 @@ def _launch(ctx: AppContext, project: ProjectView) -> None:
                         code_root=code_root,
                     )
                 except (PipelineError, SourceAccessError) as exc:
-                    st.error(str(exc), icon=":material/block:")
+                    st.error(ui.md(exc), icon=":material/block:")
                 else:
-                    msg = (
-                        f"Ejecución {run.id}: {run.suggestions} sugerencias, "
-                        f"{run.discarded} respuestas descartadas, {run.calls} llamadas."
-                    )
-                    if run.failed_calls:
-                        st.warning(
-                            f"{msg} {run.failed_calls} llamadas sin respuesta válida.",
-                            icon=":material/warning:",
-                        )
-                    else:
-                        st.success(msg, icon=":material/check_circle:")
+                    if est.priced:
+                        # Primero se muestra el coste; la ejecución exige confirmarlo.
+                        st.session_state["ai_pending"] = (key, est)
+                        st.rerun()
+                    st.caption(cost_note(est))
+                    _do_run(ctx, project.id, model.id, mode, code_root)
+        else:
+            est = pending[1]
+            st.warning(cost_note(est), icon=":material/payments:")
+            b1, b2 = st.columns([1, 4])
+            if b1.button("Confirmar y ejecutar", type="primary", key="ai_confirm_btn"):
+                st.session_state["ai_pending"] = None
+                _do_run(ctx, project.id, model.id, mode, code_root)
+            if b2.button("Cancelar", key="ai_cancel_btn"):
+                st.session_state["ai_pending"] = None
+                st.rerun()
     _sample_code(ctx, project)
+
+
+def cost_note(est: CostEstimate) -> str:
+    """Texto del aviso de coste previo a una ejecución."""
+    tokens = f"≈{est.tokens_in:,} tokens de entrada, hasta {est.tokens_out_max:,} de salida"
+    if not est.priced:
+        return (
+            f"{est.calls} llamadas · {tokens}. Coste desconocido: el modelo no tiene precios "
+            "configurados."
+        )
+    return (
+        f"Coste máximo estimado: {est.cost_usd_max:.4f} USD · {est.calls} llamadas · {tokens}. "
+        "Es una cota superior (supone respuestas completas) y no incluye reintentos."
+    )
+
+
+def _do_run(
+    ctx: AppContext,
+    project_id: int,
+    model_id: int,
+    mode: ExperimentMode,
+    code_root: str | None,
+) -> None:
+    with st.spinner("Consultando al modelo…"):
+        try:
+            run = ctx.ai.run(
+                actor=current_user(),
+                project_id=project_id,
+                model_id=model_id,
+                mode=mode,
+                code_root=code_root,
+            )
+        except (PipelineError, SourceAccessError) as exc:
+            st.error(ui.md(exc), icon=":material/block:")
+            return
+    msg = (
+        f"Ejecución {run.id}: {run.suggestions} sugerencias, "
+        f"{run.discarded} respuestas descartadas, {run.calls} llamadas, "
+        f"{run.cost_usd:.4f} USD."
+    )
+    if run.failed_calls:
+        st.warning(
+            f"{msg} {run.failed_calls} llamadas sin respuesta válida.",
+            icon=":material/warning:",
+        )
+    else:
+        st.success(msg, icon=":material/check_circle:")
 
 
 def _model_label(m: ModelConfigView) -> str:
@@ -286,15 +342,15 @@ def _suggestion_card(s: SuggestionView, title: str, location: str) -> None:
                 _decide(s.id, False, note)
         else:
             st.caption(
-                f"{STATUS_LABEL[s.status]} por {s.reviewed_by} · {s.reviewed_at[:16]}"
-                + (f" · {s.review_note}" if s.review_note else "")
+                f"{STATUS_LABEL[s.status]} por {ui.md(s.reviewed_by)} · {s.reviewed_at[:16]}"
+                + (f" · {ui.md(s.review_note)}" if s.review_note else "")
             )
 
 
 def _payload_details(s: SuggestionView) -> None:
     p = s.payload
     if "error" in p:
-        st.caption(f"Sin respuesta válida del modelo: {p['error']}")
+        st.caption(f"Sin respuesta válida del modelo: {ui.md(p['error'])}")
         return
     if s.kind == SuggestionKind.TRIAGE:
         body = p.get("rationale", "")

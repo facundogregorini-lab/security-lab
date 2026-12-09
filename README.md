@@ -159,6 +159,11 @@ Nada de lo que devuelve el modelo cambia los hallazgos ni el alcance: todo queda
 herramienta se marca como tal y no cuenta como detección del modelo. El código solo se
 lee de rutas que hayas autorizado para *código estático*, sin seguir enlaces simbólicos.
 
+Si el modelo tiene precios configurados, al pulsar **Ejecutar** se muestra primero el
+coste máximo estimado (llamadas y tokens, suponiendo respuestas completas) y la ejecución
+solo empieza al pulsar **Confirmar y ejecutar**. En *Experimentos* la estimación se
+multiplica por el número de repeticiones.
+
 Para probarlo sin código propio, abre *Código sintético de ejemplo* y pulsa **Generar y
 solicitar autorización**; después aprueba la solicitud en *Proyectos y alcance*.
 
@@ -198,8 +203,9 @@ Después, en *Hallazgos e informes → Laboratorio*:
    métricas de los experimentos.
 
 Juice Shop es deliberadamente vulnerable: no le publiques puertos ni lo conectes a otras
-redes. Las imágenes van fijadas por etiqueta y `lab-prepare` registra sus digests en la
-auditoría.
+redes. Las imágenes van fijadas por etiqueta y digest (multiarquitectura, válidas en Mac
+con Apple Silicon) y `lab-prepare` registra sus digests en la auditoría. Las
+herramientas corren con el sistema de archivos en solo lectura.
 
 ## Registro de auditoría
 
@@ -223,7 +229,16 @@ uv run security-lab verify-audit --checkpoint "<seq>:<hash>"
 make test           # todos los tests
 make test-security  # solo invariantes de seguridad
 make check          # lint + tipos + tests
+make audit-deps     # vulnerabilidades conocidas en las dependencias (con internet)
 ```
+
+## Seguridad
+
+- [docs/MODELO_AMENAZAS.md](docs/MODELO_AMENAZAS.md): activos, fuentes de amenaza,
+  fronteras de confianza y 25 amenazas con su mitigación, los tests que la verifican y
+  el riesgo residual. Un test comprueba que todos los tests citados existen.
+- [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md): invariantes de seguridad, diseño y
+  registro de cada fase.
 
 ## Límites de uso
 

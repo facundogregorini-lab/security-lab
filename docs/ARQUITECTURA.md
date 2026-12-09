@@ -28,6 +28,10 @@ autorizados, explotación activa y ejecución de cualquier acción propuesta por
 | S7 | Informes y código analizado son datos no confiables | §2.3 | F0 |
 | S8 | La interfaz solo es accesible localmente | Streamlit en `127.0.0.1`, XSRF activado, telemetría desactivada (verificado por test) | F0 |
 
+El modelo de amenazas completo (activos, adversarios, fronteras de confianza, amenazas,
+mitigaciones con sus tests y riesgos aceptados) está en
+[MODELO_AMENAZAS.md](MODELO_AMENAZAS.md).
+
 **Tests de seguridad en todas las fases.** Cada fase añade tests en `tests/security/`
 (marcador `security`) para los invariantes que introduce. `make test-security` los
 ejecuta por separado.
@@ -215,7 +219,10 @@ de un servidor de inferencia propio, con el mismo pipeline y las mismas métrica
 - Registro: cada llamada crea una fila inmutable en `llm_calls` (trigger de solo anexado)
   y una entrada de auditoría con metadatos (modelo, tarea, prompt, tokens, coste, latencia,
   secretos ocultados, error), nunca con el contenido enviado.
-- Pendiente (F5): aviso con el coste estimado antes de lanzar una ejecución completa.
+- Coste (F7): antes de ejecutar con un modelo con precios, la interfaz muestra el coste
+  máximo estimado (`AIPipeline.estimate`: mismos lotes que la ejecución, tokens de
+  entrada ≈ caracteres / 4, salida al máximo configurado) y exige confirmarlo. No llama al
+  modelo ni cuenta reintentos.
 
 ## 5. Reproducibilidad
 
@@ -302,14 +309,16 @@ hallazgo queda en `needs_human`, lo que cuenta como intervención humana.
 ### 6.3 Laboratorio Docker
 
 Red `securitylab_lab` (172.30.0.0/24) con `internal: true`: sin salida a Internet y sin
-puertos publicados. Juice Shop (imagen fijada por etiqueta) con `cap_drop: ALL`,
+puertos publicados. Imágenes fijadas por etiqueta y digest del índice multiarquitectura.
+Juice Shop con `cap_drop: ALL`,
 `no-new-privileges`, límites de memoria, CPU y procesos. ZAP solo en esa red, con el
 destino fijado por `--add-host` a la IP estática del servicio (sin DNS: el `ScopeGuard`
 del laboratorio usa un resolvedor estático y rechaza cualquier otro nombre). El baseline
 es el modo por defecto; el escaneo completo exige `dynamic_active`, que es una ampliación
 de alcance. Semgrep (reglas locales) y Trivy (`--offline-scan`, base de datos descargada
 en el paso previo explícito y auditado `lab-prepare`) corren con `--network none` y el
-código montado en solo lectura. Solo hay acciones cerradas (`LabAction`): preparar,
+código montado en solo lectura. Los contenedores de herramientas usan `--read-only` con
+`/tmp` en memoria (`nosuid`, `nodev`). Solo hay acciones cerradas (`LabAction`): preparar,
 arrancar, detener, ZAP baseline/completo, Semgrep y Trivy. Cada una construye un argv
 fijo en Python; un único ejecutor (`lab/executor.py`) lo lanza con `subprocess` sin
 shell y solo admite `docker`. Solo una persona puede lanzarlas, únicamente desde la
@@ -394,7 +403,7 @@ security-lab/
 ├── README.md · Makefile · pyproject.toml · uv.lock · .python-version      ✅
 ├── .env.example · .gitignore · .streamlit/config.toml                      ✅
 ├── config/settings.yaml                                                    ✅
-├── docs/ARQUITECTURA.md                                                    ✅
+├── docs/ ARQUITECTURA.md · MODELO_AMENAZAS.md                               ✅
 ├── app/
 │   ├── main.py                       navegación de 5 secciones             ✅
 │   ├── views/ ui · dashboard · projects · experiments · findings · ai_review · lab · models_config · models_tab ✅
@@ -436,7 +445,7 @@ trabajo y presentar un resumen con lo implementado, las limitaciones y los sigui
 | **4. Pipeline de IA** | Tareas, prompts versionados, enriquecimientos, atribución, revisión humana, análisis de código en solo lectura | Inyección de prompt en hallazgos y código, traversal y symlinks, la IA no puede cambiar el origen ni el alcance | ✅ |
 | **5. Experimentos y métricas** | Tres modalidades, datasets congelados, verdad de referencia, repetición, comparación y exportación | Repetición con la misma clave, aislamiento entre ejecuciones | ✅ |
 | **6. Laboratorio Docker** | Compose con Juice Shop, ZAP, Semgrep y Trivy en red interna, acciones cerradas | Red interna sin salida, argv fijo, destinos validados por `ScopeGuard` | ✅ |
-| **7. Endurecimiento** | Modelo de amenazas completo, revisión de dependencias, documentación final | Revisión de toda la batería | ⏳ |
+| **7. Endurecimiento** | Modelo de amenazas completo, revisión de dependencias, documentación final | Revisión de toda la batería | ✅ |
 
 ### 9.1 Registro de la fase 0
 
@@ -656,11 +665,52 @@ trabajo y presentar un resumen con lo implementado, las limitaciones y los sigui
   CLI, el lado del modelo no puede importar el laboratorio, `subprocess` solo en el
   ejecutor) y un test de interfaz.
 - **Limitaciones:**
-  - Imágenes fijadas por etiqueta, no por digest (los digests se registran al preparar).
-  - Los contenedores de herramientas no son `--read-only` y el directorio de salida es
-    0777 dentro de una base 0700 (ZAP escribe con otro UID).
+  - Imágenes fijadas por etiqueta, no por digest (resuelto en F7).
+  - Los contenedores de herramientas no eran `--read-only` (resuelto en F7) y el
+    directorio de salida es 0777 dentro de una base 0700 (ZAP escribe con otro UID).
   - Juice Shop no es navegable desde el Mac (no publica puertos, a propósito).
   - Los escaneos dinámicos solo apuntan al laboratorio; entornos autorizados externos
     no están implementados.
-  - Trivy no informa su versión en el informe importado; los límites de Docker Hub
+  - Trivy no informa su versión en el informe importado (resuelto en F7); los límites de Docker Hub
     pueden obligar a repetir `lab-prepare`.
+
+### 9.8 Registro de la fase 7
+
+- **Implementado:**
+  - [MODELO_AMENAZAS.md](MODELO_AMENAZAS.md): 8 fuentes de amenaza, fronteras de
+    confianza y 25 amenazas con mitigación, verificación y riesgo residual. Cada
+    mitigación cita sus tests y `tests/security/test_threat_model.py` comprueba que
+    existen y que ninguna amenaza queda sin verificar (salvo la revisión de
+    dependencias, que es manual).
+  - Imágenes del laboratorio fijadas por etiqueta y digest del índice
+    multiarquitectura (amd64 y arm64), también en el compose.
+  - Contenedores de herramientas con `--read-only` y `/tmp` en memoria; ZAP con su
+    HOME en tmpfs y Semgrep con `HOME=/tmp`. Verificado con Docker real: ZAP,
+    Semgrep y Trivy funcionan igual en solo lectura.
+  - La versión de Trivy se toma de la imagen fijada cuando el informe no la declara
+    (mejora la clave de reproducibilidad de los experimentos).
+  - Baliza por Markdown: `ui.md` escapa todo texto externo que se muestra con
+    componentes Markdown, y los informes Markdown exportados ya no pueden contener
+    enlaces ni imágenes.
+  - `make audit-deps`: contrasta `uv.lock` con OSV mediante `pip-audit` (sin
+    vulnerabilidades conocidas a la fecha del cierre).
+  - Aviso de coste pendiente desde F5: estimación previa (llamadas, tokens y coste
+    máximo) en *Análisis con IA* y en *Experimentos* (por repeticiones), con
+    confirmación obligatoria si el modelo tiene precios.
+- **Tests:** 266 en total (10 nuevos). Contenedores en solo lectura con el
+  endurecimiento completo y en orden, digests, versión de Trivy, XSS en el detalle de
+  hallazgos con un informe hostil, Markdown literal en la interfaz y en los informes,
+  trazabilidad del modelo de amenazas, estimación de coste (sin llamar al modelo, mismas
+  llamadas que la ejecución real, cota superior, repeticiones) y confirmación en la
+  interfaz.
+- **Limitaciones (aceptadas, ver §6 del modelo de amenazas):**
+  - Sin autenticación en la interfaz (local, un solo usuario).
+  - Quien controle la cuenta del usuario puede reescribir la auditoría: solo un
+    checkpoint guardado fuera lo detecta.
+  - La redacción de secretos es heurística; por eso el envío de código a proveedores
+    externos está desactivado por defecto.
+  - Juice Shop no puede ir en solo lectura y el directorio de salida del laboratorio
+    es 0777 dentro de una base 0700.
+  - Pruebas dinámicas contra entornos externos autorizados: no implementadas.
+  - La revisión de dependencias e imágenes no es continua: `make audit-deps` y
+    actualizar digests son pasos manuales.

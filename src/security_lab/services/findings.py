@@ -144,7 +144,13 @@ class FindingService:
         data: bytes,
         source: str = "upload",
         allow_duplicate: bool = False,
+        fallback_tool_version: str = "",
     ) -> ImportResult:
+        """Importa un informe.
+
+        ``fallback_tool_version`` solo se usa si el informe no declara la versión de la
+        herramienta (Trivy no la incluye); el laboratorio la aporta desde la imagen fijada.
+        """
         safe_name = filename.replace("\\", "/").rsplit("/", 1)[-1][:300] or "informe"
         digest = hashlib.sha256(data).hexdigest()
         with self._sessions() as s:
@@ -177,7 +183,7 @@ class FindingService:
             scan = Scan(
                 project_id=project_id,
                 tool=report.tool.value,
-                tool_version=report.tool_version,
+                tool_version=report.tool_version or fallback_tool_version[:64],
                 format=report.format,
                 source=source,
                 filename=safe_name,
@@ -214,7 +220,7 @@ class FindingService:
             scan_id=scan_id,
             tool=report.tool.value,
             format=report.format,
-            tool_version=report.tool_version,
+            tool_version=report.tool_version or fallback_tool_version[:64],
             imported=len(by_fp),
             merged_in_file=merged,
             skipped=report.skipped,
@@ -444,12 +450,19 @@ def _to_csv(findings: list[FindingView]) -> bytes:
 
 
 def md_safe(text: str) -> str:
-    """Texto no confiable dentro de una tabla Markdown: sin HTML, sin saltos ni barras."""
+    """Texto no confiable dentro de una tabla Markdown.
+
+    Sin HTML, saltos ni barras, y sin sintaxis de enlace o imagen: un ``![](http://…)``
+    en un título haría que el visor del informe cargase un recurso remoto (una baliza).
+    """
     return (
-        text.replace("&", "&amp;")
+        text.replace("\\", "\\\\")
+        .replace("&", "&amp;")
         .replace("<", "&lt;")
         .replace(">", "&gt;")
         .replace("|", "\\|")
+        .replace("[", "\\[")
+        .replace("]", "\\]")
         .replace("\n", " ")
         .replace("`", "'")
     )

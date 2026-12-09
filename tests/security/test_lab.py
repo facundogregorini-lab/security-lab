@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import re
 import sqlite3
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -31,6 +33,8 @@ from security_lab.lab.images import (
     LAB_NETWORK,
     LAB_SUBNET,
     SEMGREP_RULES_DIR,
+    TOOL_IMAGES,
+    image_version,
 )
 from security_lab.lab.runner import LabError, lab_resolver
 from security_lab.services.scope import Attestation
@@ -122,6 +126,38 @@ def test_command_shapes(tmp_path: Path) -> None:
         assert not any(a in ("--privileged", "-v", "--volume") for a in argv)
     assert "--metrics" in semgrep_command(tmp_path, tmp_path).argv
     assert "--offline-scan" in trivy_command(tmp_path, tmp_path).argv
+
+
+def test_tool_containers_are_read_only(tmp_path: Path) -> None:
+    target = LabTarget(URL, "juice-shop", "172.30.0.10", 3000)
+    specs = [
+        zap_command(target, tmp_path, active=False),
+        zap_command(target, tmp_path, active=True),
+        semgrep_command(tmp_path, tmp_path),
+        trivy_command(tmp_path, tmp_path),
+    ]
+    for spec in specs:
+        argv = spec.argv
+        # El endurecimiento va completo y en orden, justo después de "docker run".
+        assert argv[2 : 2 + len(HARDENING)] == HARDENING
+        assert "--read-only" in argv
+        tmpfs = [argv[i + 1] for i, a in enumerate(argv) if a == "--tmpfs"]
+        assert tmpfs and all("nosuid" in t and "nodev" in t for t in tmpfs)
+        # Solo el directorio de salida (y la caché de Trivy) se monta con escritura.
+        writable = [
+            argv[i + 1]
+            for i, a in enumerate(argv)
+            if a == "--mount" and "type=bind" in argv[i + 1] and "readonly" not in argv[i + 1]
+        ]
+        assert writable == [f"type=bind,source={tmp_path},target={writable[0].rsplit('=', 1)[1]}"]
+
+
+def test_images_are_pinned_by_digest() -> None:
+    pinned = re.compile(r"^[a-z0-9./-]+:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$")
+    for image in (JUICE_SHOP_IMAGE, *TOOL_IMAGES.values()):
+        assert pinned.match(image), image
+        assert image_version(image)
+    assert image_version(TOOL_IMAGES["trivy"]) == "0.56.2"
 
 
 @pytest.mark.parametrize("bad", ["/a,b", "/a:b", "/a=b", "/a\nb", "relativo/x"])
@@ -261,6 +297,24 @@ def test_code_scans_require_path_scope(
             tool=LabAction.SEMGREP,
         )
     assert len(fake.calls) == 1
+
+
+def test_lab_scans_record_tool_version_from_pinned_image(
+    lab_ctx: AppContext, fake: FakeExecutor, tmp_path: Path
+) -> None:
+    """Trivy 0.56 no declara su versión en el informe: se toma de la imagen fijada."""
+    report = json.loads(fake.reports["trivy.json"])
+    report.pop("Trivy", None)
+    fake.reports["trivy.json"] = json.dumps(report).encode()
+    pid, _ = _project(lab_ctx)
+    src = tmp_path / "src"
+    src.mkdir()
+    _grant(lab_ctx, pid, ScopeKind.PATH, str(src), [TestType.DEPENDENCY_SCAN], None)
+    run = lab_ctx.lab.scan_code(
+        actor="ana", actor_kind=ActorKind.HUMAN, project_id=pid, path=str(src), tool=LabAction.TRIVY
+    )
+    scan = next(s for s in lab_ctx.findings.list_scans(pid) if s.id == run.scan_id)
+    assert scan.tool == "trivy" and scan.tool_version == image_version(TOOL_IMAGES["trivy"])
 
 
 def test_only_humans_launch_actions(lab_ctx: AppContext, fake: FakeExecutor) -> None:
