@@ -11,6 +11,7 @@ from security_lab.config import Settings, get_settings
 from security_lab.db.session import get_engine, make_session_factory, run_migrations
 from security_lab.policies.audit import AuditLog
 from security_lab.policies.scope_guard import Resolver, ScopeGuard, system_resolver
+from security_lab.services.findings import FindingService
 from security_lab.services.projects import ProjectService
 from security_lab.services.scope import ScopeService
 
@@ -24,6 +25,7 @@ class AppContext:
     projects: ProjectService
     scope: ScopeService
     guard: ScopeGuard
+    findings: FindingService
 
 
 def build_context(
@@ -49,4 +51,5 @@ def build_context(
         projects=ProjectService(sessions, audit),
         scope=ScopeService(sessions, audit),
         guard=ScopeGuard(sessions, audit, resolver),
+        findings=FindingService(sessions, audit),
     )

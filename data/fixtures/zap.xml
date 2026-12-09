@@ -1,0 +1,29 @@
+<?xml version="1.0"?>
+<OWASPZAPReport programName="ZAP" version="2.15.0" generated="Mon, 1 Dec 2026 10:00:00">
+  <site name="http://127.0.0.1:3000" host="127.0.0.1" port="3000" ssl="false">
+    <alerts>
+      <alertitem>
+        <pluginid>10036</pluginid>
+        <alertRef>10036</alertRef>
+        <alert>Server Leaks Version Information via "Server" HTTP Response Header Field</alert>
+        <name>Server Leaks Version Information via "Server" HTTP Response Header Field</name>
+        <riskcode>1</riskcode>
+        <confidence>3</confidence>
+        <riskdesc>Low (High)</riskdesc>
+        <desc>&lt;p&gt;The web server is leaking version information.&lt;/p&gt;</desc>
+        <instances>
+          <instance>
+            <uri>http://127.0.0.1:3000/rest/admin/application-version</uri>
+            <method>GET</method>
+            <param></param>
+            <evidence>Express</evidence>
+          </instance>
+        </instances>
+        <count>1</count>
+        <solution>&lt;p&gt;Suppress the Server header.&lt;/p&gt;</solution>
+        <cweid>200</cweid>
+        <wascid>13</wascid>
+      </alertitem>
+    </alerts>
+  </site>
+</OWASPZAPReport>

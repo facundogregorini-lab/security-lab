@@ -23,3 +23,6 @@ data/raw/
 
 # macOS
 .DS_Store
+
+# Datos sintéticos: se regeneran con `make synthetic` (semilla fija)
+data/synthetic/

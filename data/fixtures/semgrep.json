@@ -1,0 +1,38 @@
+{
+  "version": "1.95.0",
+  "results": [
+    {
+      "check_id": "javascript.express.security.audit.express-open-redirect",
+      "path": "./routes/redirect.ts",
+      "start": {"line": 19, "col": 5, "offset": 610},
+      "end": {"line": 19, "col": 26, "offset": 631},
+      "extra": {
+        "message": "The application redirects to a URL specified by user-supplied input.",
+        "metadata": {
+          "cwe": ["CWE-601: URL Redirection to Untrusted Site ('Open Redirect')"],
+          "owasp": ["A01:2021 - Broken Access Control"],
+          "confidence": "MEDIUM",
+          "references": ["https://cheatsheetseries.owasp.org/cheatsheets/Unvalidated_Redirects_and_Forwards_Cheat_Sheet.html"]
+        },
+        "severity": "WARNING",
+        "fingerprint": "requires login",
+        "lines": "    res.redirect(toUrl)"
+      }
+    },
+    {
+      "check_id": "javascript.lang.security.audit.md5-used-as-password",
+      "path": "lib/insecurity.ts",
+      "start": {"line": 43, "col": 30, "offset": 1300},
+      "end": {"line": 43, "col": 70, "offset": 1340},
+      "extra": {
+        "message": "It looks like MD5 is used as a password hash.",
+        "metadata": {"cwe": ["CWE-327: Use of a Broken or Risky Cryptographic Algorithm"]},
+        "severity": "ERROR",
+        "lines": "export const hash = (data: string) => crypto.createHash('md5').update(data).digest('hex')"
+      }
+    },
+    {"check_id": "", "path": "incompleto.ts", "extra": {}}
+  ],
+  "errors": [],
+  "paths": {"scanned": ["routes/redirect.ts", "lib/insecurity.ts"]}
+}

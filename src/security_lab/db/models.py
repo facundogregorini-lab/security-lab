@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from sqlalchemy import JSON, Boolean, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -91,3 +93,65 @@ class ScopeEntry(Base):
     approved_at: Mapped[str] = mapped_column(String(40))
     revoked_by: Mapped[str | None] = mapped_column(String(100))
     revoked_at: Mapped[str | None] = mapped_column(String(40))
+
+
+# --------------------------------------------------------------------------- fase 2
+class Scan(Base):
+    """Una importación de informe (o, desde la fase 6, una ejecución de herramienta)."""
+
+    __tablename__ = "scans"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), index=True)
+    tool: Mapped[str] = mapped_column(String(30))
+    tool_version: Mapped[str] = mapped_column(String(50), default="")
+    format: Mapped[str] = mapped_column(String(30))
+    source: Mapped[str] = mapped_column(String(20))  # upload | synthetic | lab
+    filename: Mapped[str] = mapped_column(String(300))
+    file_sha256: Mapped[str] = mapped_column(String(64), index=True)
+    finding_count: Mapped[int] = mapped_column(Integer, default=0)
+    skipped: Mapped[int] = mapped_column(Integer, default=0)
+    imported_by: Mapped[str] = mapped_column(String(100))
+    imported_at: Mapped[str] = mapped_column(String(40))
+
+
+class Finding(Base):
+    """Hallazgo. ``origin`` y la procedencia no pueden cambiar (trigger en la BD)."""
+
+    __tablename__ = "findings"
+    __table_args__ = (UniqueConstraint("scan_id", "fingerprint"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), index=True)
+    scan_id: Mapped[int] = mapped_column(ForeignKey("scans.id"), index=True)
+    origin: Mapped[str] = mapped_column(String(10))  # FindingOrigin
+    source_tool: Mapped[str] = mapped_column(String(30))
+    tool_name: Mapped[str] = mapped_column(String(60), default="")
+    rule_id: Mapped[str] = mapped_column(String(1000))
+    title: Mapped[str] = mapped_column(String(300))
+    description: Mapped[str] = mapped_column(Text, default="")
+    remediation: Mapped[str] = mapped_column(Text, default="")
+    severity: Mapped[str] = mapped_column(String(10), index=True)
+    severity_raw: Mapped[str] = mapped_column(String(60), default="")
+    confidence: Mapped[str] = mapped_column(String(30), default="")
+    cwe: Mapped[list[str]] = mapped_column(JSON)
+    cve: Mapped[list[str]] = mapped_column(JSON)
+    owasp: Mapped[list[str]] = mapped_column(JSON)
+    location_kind: Mapped[str] = mapped_column(String(12))
+    file_path: Mapped[str] = mapped_column(String(1000), default="")
+    line_start: Mapped[int | None] = mapped_column(Integer)
+    line_end: Mapped[int | None] = mapped_column(Integer)
+    package: Mapped[str] = mapped_column(String(200), default="")
+    installed_version: Mapped[str] = mapped_column(String(100), default="")
+    fixed_version: Mapped[str] = mapped_column(String(200), default="")
+    target: Mapped[str] = mapped_column(String(1000), default="")
+    url: Mapped[str] = mapped_column(String(1000), default="")
+    method: Mapped[str] = mapped_column(String(10), default="")
+    param: Mapped[str] = mapped_column(String(200), default="")
+    evidence: Mapped[str] = mapped_column(Text, default="")
+    references: Mapped[list[str]] = mapped_column(JSON)
+    raw: Mapped[dict[str, Any]] = mapped_column(JSON)
+    fingerprint: Mapped[str] = mapped_column(String(32))
+    dedup_key: Mapped[str] = mapped_column(String(32), index=True)
+    occurrences: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[str] = mapped_column(String(40))

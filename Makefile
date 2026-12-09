@@ -5,7 +5,7 @@ PID := var/streamlit.pid
 LOG := var/streamlit.log
 URL := http://localhost:8501
 
-.PHONY: help install start stop restart status open logs run test test-security lint typecheck check verify-audit checkpoint
+.PHONY: help install start stop restart status open logs run test test-security lint typecheck check verify-audit checkpoint synthetic
 
 help:
 	@echo "make install       Instala dependencias e inicializa la base de datos"
@@ -20,6 +20,7 @@ help:
 	@echo "make check         Lint + tipos + tests"
 	@echo "make verify-audit  Verifica la integridad del registro de auditoría"
 	@echo "make checkpoint    Muestra el checkpoint actual del registro de auditoría"
+	@echo "make synthetic     Regenera los datos sintéticos de evaluación (data/synthetic/)"
 
 install:
 	@command -v uv >/dev/null || { echo "Falta uv. Instálalo con: brew install uv"; exit 1; }
@@ -80,3 +81,6 @@ verify-audit:
 
 checkpoint:
 	uv run security-lab checkpoint
+
+synthetic:
+	uv run python scripts/generate_synthetic.py

@@ -1,0 +1,35 @@
+{
+  "$schema": "https://docs.oasis-open.org/sarif/sarif/v2.1.0/os/schemas/sarif-schema-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "Semgrep OSS",
+          "semanticVersion": "1.95.0",
+          "rules": [
+            {
+              "id": "javascript.express.security.audit.express-open-redirect",
+              "name": "javascript.express.security.audit.express-open-redirect",
+              "shortDescription": {"text": "Open redirect"},
+              "helpUri": "https://semgrep.dev/r/javascript.express.security.audit.express-open-redirect",
+              "defaultConfiguration": {"level": "warning"},
+              "properties": {"tags": ["CWE-601: URL Redirection to Untrusted Site ('Open Redirect')", "OWASP-A01:2021"]}
+            }
+          ]
+        }
+      },
+      "results": [
+        {
+          "ruleId": "javascript.express.security.audit.express-open-redirect",
+          "level": "warning",
+          "message": {"text": "The application redirects to a URL specified by user-supplied input."},
+          "locations": [
+            {"physicalLocation": {"artifactLocation": {"uri": "routes/redirect.ts", "uriBaseId": "%SRCROOT%"},
+                                  "region": {"startLine": 19, "endLine": 19, "snippet": {"text": "    res.redirect(toUrl)"}}}}
+          ]
+        }
+      ]
+    }
+  ]
+}

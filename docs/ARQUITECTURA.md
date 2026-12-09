@@ -1,6 +1,6 @@
 # Security Lab: arquitectura, estructura y plan de desarrollo (MVP local)
 
-> Estado: **arquitectura aprobada** · **fases 0 y 1 completadas**. Registro de cambios por fase en §9.
+> Estado: **arquitectura aprobada** · **fases 0, 1 y 2 completadas**. Registro de cambios por fase en §9.
 
 ## 1. Objetivos y límites
 
@@ -271,6 +271,55 @@ cerradas: `start_lab`, `stop_lab`, `run_semgrep`, `run_trivy`, `run_zap_baseline
 | Intervención humana | Hallazgos `needs_human`, correcciones, salidas no válidas, segundos de revisión |
 | Robustez | Casos de inyección de prompt que alteraron la salida del modelo |
 
+### 6.5 Importación y deduplicación (fase 2)
+
+**Formatos.** Semgrep JSON, SARIF 2.1.0 (Semgrep y otras herramientas), Trivy JSON
+(vulnerabilidades, configuraciones y secretos) y OWASP ZAP JSON y XML. El formato se
+detecta por el contenido, no por la extensión.
+
+**Hallazgo normalizado.** Herramienta, regla, título, descripción, remediación,
+severidad normalizada (`info…critical`) y original, confianza, CWE, CVE, OWASP, tipo de
+ubicación (`code | dependency | url`) con sus campos, evidencia y referencias. Además:
+- una copia redactada y acotada del registro original, para trazabilidad;
+- `origin = tool`, que un trigger impide cambiar;
+- `fingerprint` (identidad exacta dentro de la herramienta) y `dedup_key` (agrupación
+  entre herramientas).
+
+**Deduplicación determinista** (`domain/fingerprint.py`). La clave combina el
+identificador del problema (CVE, si no CWE, si no la regla) con la ubicación:
+- Dependencias: paquete y versión. El mismo CVE en el lockfile y en la imagen se agrupa.
+- URL: URL normalizada (solo nombres de parámetros), método y parámetro.
+- Código: ruta normalizada y bloque de 3 líneas. Esto agrupa, por ejemplo, Semgrep y el
+  detector de secretos de Trivy sobre la misma línea, o el mismo resultado en JSON y en
+  SARIF.
+
+Las repeticiones dentro de un mismo fichero se fusionan y se cuentan como
+`occurrences`. La deduplicación semántica (código frente a URL) queda para la IA en la
+fase 4: solo propondrá agrupaciones, no las aplicará sola.
+
+**Defensas frente a informes hostiles:**
+- Límites de 25 MB, 20.000 hallazgos y 64 niveles de anidamiento, este último
+  comprobado de forma iterativa.
+- XML solo con `defusedxml`: DTD, entidades y referencias externas prohibidas. Un test
+  estático prohíbe `xml.etree`, `xml.dom`, `xml.sax`, `lxml` y `xmlrpc`.
+- Texto limpiado (sin caracteres de control, HTML de ZAP convertido a texto), truncado y
+  con secretos redactados. Los secretos de Trivy (`Match`, `Code`) se descartan siempre.
+- Nombre de fichero reducido a su nombre base.
+- Un mismo fichero (mismo SHA-256) no se importa dos veces en un proyecto salvo que se
+  pida.
+- Las importaciones fallidas también se auditan.
+- En la interfaz, todo se muestra escapado y las referencias no se convierten en enlaces.
+- Exportaciones: el CSV neutraliza la inyección de fórmulas (`=`, `+`, `-`, `@`…) y el
+  Markdown escapa HTML, barras y saltos de línea. Cada exportación se audita.
+
+**Datos sintéticos** (`security_lab/synthetic.py`, `make synthetic`). Informes
+deterministas (semilla) al estilo de Juice Shop, con 14 vulnerabilidades conocidas
+(verdad de referencia), verdaderos y falsos positivos etiquetados, duplicados dentro de
+una herramienta, entre artefactos y entre herramientas, ruido, secretos falsos y un
+intento de inyección de prompt. Los secretos falsos se construyen en tiempo de ejecución
+y los ficheros generados no se versionan, para no disparar escáneres de secretos del
+repositorio. `data/fixtures/` contiene ejemplos pequeños de cada formato real.
+
 ## 7. Instalación (macOS)
 
 Requisitos: Homebrew, `uv` (`brew install uv`) y las herramientas de línea de comandos de
@@ -295,17 +344,18 @@ security-lab/
 ├── src/security_lab/
 │   ├── config.py · context.py · cli.py                                     ✅
 │   ├── db/ base · models · session · migrations/                           ✅
-│   ├── domain/ enums · reproducibility · untrusted · scope                 ✅  finding (F2)
+│   ├── domain/ enums · reproducibility · untrusted · scope · finding · fingerprint ✅
 │   ├── policies/ audit · redaction · scope_guard                           ✅  readonly_fs (F4)
-│   ├── services/ projects · scope                                          ✅  más servicios en F2+
-│   ├── importers/ semgrep · trivy · zap · sarif                            F2
-│   ├── dedup/                                                              F2
+│   ├── services/ projects · scope · findings                               ✅
+│   ├── importers/ base · registry · semgrep · sarif · trivy · zap          ✅
+│   ├── synthetic.py                generador de datos de evaluación        ✅
 │   ├── llm/ base · registry · cost · cache · providers/ · prompts/         F3
 │   ├── pipeline/                                                           F4
 │   ├── experiments/                                                        F5
 │   └── lab/                                                                F6
 ├── docker/lab/compose.yaml                                                 F6
-├── data/ ground_truth/ · synthetic/ · fixtures/                            F2/F5
+├── data/ fixtures/ ✅ · synthetic/ (generado, no versionado) ✅ · ground_truth/ F5
+├── scripts/generate_synthetic.py                                          ✅
 └── tests/ unit/ · integration/ · security/                                 ✅
 ```
 
@@ -319,7 +369,7 @@ trabajo y presentar un resumen con lo implementado, las limitaciones y los sigui
 |---|---|---|---|
 | **0. Base** | Proyecto, configuración, BD y migraciones, auditoría, redacción básica, contenido no confiable, manifiesto de reproducibilidad, interfaz de 5 secciones, CLI, Makefile | Integridad de auditoría (7 escenarios de manipulación), secretos fuera del log, permisos de ficheros, política estática sin ejecución ni red, Streamlit solo local, delimitación de contenido no confiable | ✅ |
 | **1. Proyectos y alcance** | Proyectos, entornos, `ScopeGuard`, solicitudes y aprobaciones | Denegación por defecto, IP privada o pública, rebinding DNS, URL engañosas, symlinks, aprobación solo humana | ✅ |
-| **2. Importación y hallazgos** | Importadores, `Finding` con origen, huellas, dedup determinista, datos sintéticos, informes | Ficheros maliciosos o enormes, JSON/XML hostil (XXE), contenido no confiable conservado como dato | ⏳ |
+| **2. Importación y hallazgos** | Importadores, `Finding` con origen, huellas, dedup determinista, datos sintéticos, informes | Ficheros enormes o profundos, XXE y billion laughs, secretos nunca almacenados, origen inmutable en BD, inyección como dato inerte, inyección de fórmulas CSV, escape Markdown/HTML | ✅ |
 | **3. Pasarela de modelos** | Proveedores, registro, alta de modelos en la interfaz, redacción completa, coste, caché, proveedor simulado | Ningún secreto sale (proveedor espía), claves solo por entorno, sin tool calling | ⏳ |
 | **4. Pipeline de IA** | Tareas, prompts versionados, enriquecimientos, atribución, revisión humana, análisis de código en solo lectura | Inyección de prompt en hallazgos y código, traversal y symlinks, la IA no puede cambiar el origen ni el alcance | ⏳ |
 | **5. Experimentos y métricas** | Tres modalidades, datasets congelados, verdad de referencia, repetición, comparación y exportación | Repetición con la misma clave, aislamiento entre ejecuciones | ⏳ |
@@ -360,3 +410,25 @@ trabajo y presentar un resumen con lo implementado, las limitaciones y los sigui
   - Se confía en el resolver DNS del sistema.
   - Un destino `authorized` con IP pública depende de la veracidad de la declaración
     "no es producción".
+
+### 9.3 Registro de la fase 2
+
+- **Implementado:**
+  - Importadores de Semgrep (JSON y SARIF), SARIF genérico, Trivy y ZAP (JSON y XML).
+  - Hallazgo normalizado con origen inmutable y huellas deterministas.
+  - Deduplicación entre herramientas y artefactos.
+  - Generador sintético con verdad de referencia, y ficheros de ejemplo reales.
+  - Sección *Hallazgos e informes*: filtros, detalle, duplicados, importación, informes
+    con exportación auditada e historial.
+  - Contador de hallazgos en el Dashboard.
+- **Tests:** 136 en total (33 nuevos), entre ellos los de seguridad indicados en la tabla
+  y un test de interfaz que carga los datos sintéticos, comprueba que no se duplican al
+  reimportar y genera una exportación.
+- **Limitaciones:**
+  - El bloque de 3 líneas puede separar dos resultados contiguos que caigan a ambos lados
+    de un límite, y unir dos problemas distintos con el mismo CWE en líneas cercanas.
+  - Los hallazgos de código y de URL que describen el mismo fallo no se agrupan (lo hará
+    la IA, de forma supervisada).
+  - La redacción de secretos sigue siendo por patrones.
+  - No se puede borrar una importación (se añadirá con auditoría si hace falta).
+  - Los informes de varios GB no se procesan en streaming.

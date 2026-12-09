@@ -11,7 +11,7 @@ from typing import Literal
 
 import streamlit as st
 
-Tone = Literal["neutral", "indigo", "green", "amber", "red"]
+Tone = Literal["neutral", "indigo", "green", "amber", "orange", "red", "blue"]
 
 _CSS = """
 <style>
@@ -41,6 +41,15 @@ _CSS = """
 .sl-green {background: #ECFDF5; color: #047857; border-color: #D1FAE5;}
 .sl-amber {background: #FFFBEB; color: #B45309; border-color: #FEF3C7;}
 .sl-red {background: #FEF2F2; color: #B91C1C; border-color: #FEE2E2;}
+.sl-orange {background: #FFF7ED; color: #C2410C; border-color: #FFEDD5;}
+.sl-blue {background: #EFF6FF; color: #1D4ED8; border-color: #DBEAFE;}
+.sl-bar-row {display: flex; align-items: center; gap: .7rem; margin: .35rem 0; font-size: .88rem;}
+.sl-bar-label {width: 6.5rem; color: #374151;}
+.sl-bar-track {flex: 1; background: #F3F4F8; border-radius: 999px; height: .55rem; overflow: hidden;}
+.sl-bar-fill {height: 100%; border-radius: 999px;}
+.sl-bar-value {width: 2.5rem; text-align: right; font-variant-numeric: tabular-nums; color: #111827;
+  font-weight: 600;}
+.sl-pre {white-space: pre-wrap; word-break: break-word; font-size: .9rem; color: #374151;}
 .sl-muted {color: #6B7280; font-size: .88rem;}
 .sl-card-title {font-weight: 650; font-size: 1rem; color: #111827; margin-bottom: .2rem;}
 .sl-mono {font-family: 'SF Mono', Menlo, Consolas, monospace; font-size: .86rem;
@@ -98,3 +107,42 @@ def coming_soon(phase: int, text: str) -> None:
             f'<div class="sl-card-title" style="margin-top:.6rem">Próximamente</div>'
             f'<div class="sl-muted">{escape(text)}</div>'
         )
+
+
+SEVERITY_LABEL = {
+    "critical": "Crítica",
+    "high": "Alta",
+    "medium": "Media",
+    "low": "Baja",
+    "info": "Informativa",
+}
+SEVERITY_TONE: dict[str, Tone] = {
+    "critical": "red",
+    "high": "orange",
+    "medium": "amber",
+    "low": "blue",
+    "info": "neutral",
+}
+SEVERITY_COLOR = {
+    "critical": "#DC2626",
+    "high": "#EA580C",
+    "medium": "#D97706",
+    "low": "#2563EB",
+    "info": "#9CA3AF",
+}
+
+
+def severity_badge(severity: str) -> str:
+    return badge(SEVERITY_LABEL.get(severity, severity), SEVERITY_TONE.get(severity, "neutral"))
+
+
+def bars(rows: list[tuple[str, int, str]]) -> str:
+    """Barras horizontales simples: (etiqueta, valor, color)."""
+    top = max((v for _, v, _ in rows), default=0) or 1
+    return "".join(
+        f'<div class="sl-bar-row"><span class="sl-bar-label">{escape(label)}</span>'
+        f'<span class="sl-bar-track"><span class="sl-bar-fill" style="display:block;'
+        f'width:{100 * value / top:.1f}%;background:{escape(color)}"></span></span>'
+        f'<span class="sl-bar-value">{value}</span></div>'
+        for label, value, color in rows
+    )

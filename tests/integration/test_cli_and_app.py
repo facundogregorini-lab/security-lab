@@ -112,3 +112,27 @@ def test_projects_section_with_data(env_home: Path, tmp_path: Path) -> None:
     next(b for b in at.button if b.label == "Aprobar").click().run()
     assert not at.exception, at.exception
     assert len(ctx.scope.list_entries(p.id)) == 1
+
+
+def test_findings_section_flow(env_home: Path) -> None:
+    from security_lab.context import build_context
+
+    ctx = build_context()
+    ctx.projects.create_project("ana", "Juice Shop")
+    at = AppTest.from_string(_view_script("findings"), default_timeout=30)
+    at.run()
+    assert not at.exception, at.exception
+
+    next(b for b in at.button if b.label == "Cargar datos sintéticos").click().run()
+    assert not at.exception, at.exception
+    assert len(at.success) == 3
+    stats = ctx.findings.stats()
+    assert stats.total > 20 and stats.unique < stats.total
+
+    next(b for b in at.button if b.label == "Cargar datos sintéticos").click().run()
+    assert len(at.info) >= 3  # reimportar no duplica
+
+    next(b for b in at.button if b.label == "Generar").click().run()
+    assert not at.exception, at.exception
+    assert ctx.audit.recent(action_prefix="findings.export")
+    assert "Duplicados" in [t.label for t in at.tabs]

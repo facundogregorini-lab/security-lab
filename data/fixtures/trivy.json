@@ -1,0 +1,61 @@
+{
+  "SchemaVersion": 2,
+  "CreatedAt": "2026-12-01T10:00:00Z",
+  "ArtifactName": "juice-shop",
+  "ArtifactType": "filesystem",
+  "Trivy": {"Version": "0.57.0"},
+  "Results": [
+    {
+      "Target": "package-lock.json",
+      "Class": "lang-pkgs",
+      "Type": "npm",
+      "Vulnerabilities": [
+        {
+          "VulnerabilityID": "CVE-2015-9235",
+          "PkgName": "jsonwebtoken",
+          "InstalledVersion": "0.4.0",
+          "FixedVersion": "4.2.2",
+          "Severity": "CRITICAL",
+          "CweIDs": ["CWE-20"],
+          "Title": "nodejs-jsonwebtoken: verification step bypass with an altered token",
+          "Description": "In jsonwebtoken node module before 4.2.2 it is possible for an attacker to bypass verification.",
+          "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2015-9235"
+        }
+      ]
+    },
+    {
+      "Target": "Dockerfile",
+      "Class": "config",
+      "Type": "dockerfile",
+      "Misconfigurations": [
+        {
+          "Type": "Dockerfile Security Check",
+          "ID": "DS002",
+          "AVDID": "AVD-DS-0002",
+          "Title": "Image user should not be 'root'",
+          "Description": "Running containers with 'root' user can lead to a container escape situation.",
+          "Resolution": "Add 'USER <non root user name>' line to the Dockerfile",
+          "Severity": "HIGH",
+          "PrimaryURL": "https://avd.aquasec.com/misconfig/ds002",
+          "CauseMetadata": {"StartLine": 1, "EndLine": 1}
+        }
+      ]
+    },
+    {
+      "Target": "config/test.yml",
+      "Class": "secret",
+      "Secrets": [
+        {
+          "RuleID": "jwt-token",
+          "Category": "JWT",
+          "Severity": "CRITICAL",
+          "Title": "JWT token",
+          "StartLine": 3,
+          "EndLine": 3,
+          "Match": "token: eyJhbGciOiJIUzI1NiJ9.eyJmaXh0dXJlIjoidHJ1ZSJ9.Zml4dHVyZS1zaWduYXR1cmUtMDAw",
+          "Code": {"Lines": [{"Number": 3, "Content": "token: eyJhbGciOiJIUzI1NiJ9.eyJmaXh0dXJlIjoidHJ1ZSJ9.Zml4dHVyZS1zaWduYXR1cmUtMDAw"}]}
+        }
+      ]
+    }
+  ]
+}

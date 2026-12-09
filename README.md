@@ -7,8 +7,9 @@ Herramienta **local** con dos objetivos:
    en tareas de seguridad (detección, clasificación, deduplicación, priorización
    y remediación), con resultados reproducibles.
 
-> Estado: **fases 0 y 1 completadas**: base del proyecto, registro de auditoría,
-> interfaz con 5 secciones, proyectos y alcance autorizado con aprobación humana. Ver [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md)
+> Estado: **fases 0, 1 y 2 completadas**: base del proyecto, registro de auditoría,
+> interfaz con 5 secciones, proyectos y alcance autorizado con aprobación humana,
+> importación y deduplicación de resultados de Semgrep, Trivy y OWASP ZAP. Ver [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md)
 > para la arquitectura y el plan completo.
 
 ## Requisitos (macOS)
@@ -59,7 +60,8 @@ La interfaz solo escucha en `127.0.0.1`: no es accesible desde otros equipos.
 2. **Proyectos y alcance**: proyectos propios, entornos (laboratorio o autorizado), solicitudes
    de ampliación con aprobación humana, revocación y comprobación de destinos.
 3. **Experimentos**: modalidades, ejecuciones y comparación de modelos *(fase 5)*.
-4. **Hallazgos e informes**: importación de Semgrep/Trivy/ZAP y resultados *(fase 2)*.
+4. **Hallazgos e informes**: importación de Semgrep (JSON/SARIF), Trivy (JSON) y OWASP ZAP
+   (JSON/XML); filtros, detalle, duplicados, informes y exportación (Markdown, CSV, JSON).
 5. **Modelos y configuración**: proveedores de IA *(fase 3)*, configuración y auditoría.
 
 ## Alcance autorizado
@@ -72,6 +74,26 @@ Ninguna prueba puede ejecutarse contra un destino que no esté aprobado. El fluj
 3. Aprueba la solicitud confirmando que tienes autorización, que no es producción y que
    no hay credenciales reales.
 4. Usa **Comprobar destino** para ver qué permitiría el sistema y por qué.
+
+## Hallazgos
+
+Genera los informes con tus herramientas y súbelos en **Hallazgos e informes → Importar**:
+
+```bash
+semgrep scan --config auto --json -o semgrep.json
+```
+
+```bash
+trivy fs --format json -o trivy.json .
+```
+
+```bash
+zap-baseline.py -t http://127.0.0.1:3000 -J zap.json
+```
+
+Para probar sin herramientas, usa **Cargar datos sintéticos**: son informes de ejemplo al
+estilo de OWASP Juice Shop, con resultados etiquetados. Para regenerarlos en
+`data/synthetic/`, ejecuta `make synthetic`.
 
 ## Registro de auditoría
 

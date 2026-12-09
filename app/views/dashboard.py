@@ -34,7 +34,7 @@ PHASES = [
     "Laboratorio Docker (Juice Shop)",
     "Endurecimiento y documentación",
 ]
-DONE_PHASES = 2  # fases completadas
+DONE_PHASES = 3  # fases completadas
 
 
 def render() -> None:
@@ -47,18 +47,19 @@ def render() -> None:
 
     report = ctx.audit.verify()
     pending = ctx.scope.count_pending()
+    stats = ctx.findings.stats()
     c1, c2, c3, c4 = st.columns(4)
     with c1:
         ui.stat("Proyectos", ctx.projects.count_projects(), "activos")
     with c2:
-        ui.stat("Solicitudes pendientes", pending, "ampliaciones de alcance")
+        ui.stat("Hallazgos", stats.total, f"{stats.unique} problemas únicos")
     with c3:
-        ui.stat("Eventos auditados", report.entries_checked, "registro de solo anexado")
+        ui.stat("Solicitudes pendientes", pending, "ampliaciones de alcance")
     with c4:
         ui.stat(
             "Integridad",
             "Correcta" if report.ok else "Alterada",
-            f"{len(report.warnings)} avisos" if report.warnings else "sin avisos",
+            f"{report.entries_checked} eventos auditados",
         )
 
     if not report.ok:
