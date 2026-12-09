@@ -136,13 +136,13 @@ def severity_badge(severity: str) -> str:
     return badge(SEVERITY_LABEL.get(severity, severity), SEVERITY_TONE.get(severity, "neutral"))
 
 
-def bars(rows: list[tuple[str, int, str]]) -> str:
+def bars(rows: list[tuple[str, int, str]], suffix: str = "", top: int | None = None) -> str:
     """Barras horizontales simples: (etiqueta, valor, color)."""
-    top = max((v for _, v, _ in rows), default=0) or 1
+    top = top or max((v for _, v, _ in rows), default=0) or 1
     return "".join(
         f'<div class="sl-bar-row"><span class="sl-bar-label">{escape(label)}</span>'
         f'<span class="sl-bar-track"><span class="sl-bar-fill" style="display:block;'
         f'width:{100 * value / top:.1f}%;background:{escape(color)}"></span></span>'
-        f'<span class="sl-bar-value">{value}</span></div>'
+        f'<span class="sl-bar-value">{value}{escape(suffix)}</span></div>'
         for label, value, color in rows
     )

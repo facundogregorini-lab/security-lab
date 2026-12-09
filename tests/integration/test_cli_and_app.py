@@ -234,3 +234,37 @@ def test_ai_review_tab_flow(env_home: Path) -> None:
     assert sum(s.status == SuggestionStatus.ACCEPTED for s in sugs) == 1
     assert ctx.ai.count_open(pid) == open_before - 1
     assert ctx.audit.recent(limit=1, action_prefix="ai.")[0].action == "ai.review"
+
+
+def test_experiments_flow(env_home: Path) -> None:
+    from security_lab.context import build_context
+    from security_lab.synthetic import generate
+
+    ctx = build_context()
+    pid = ctx.projects.create_project("ana", "Juice Shop").id
+    for name, data in generate(42).files.items():
+        ctx.findings.import_report(actor="ana", project_id=pid, filename=name, data=data)
+
+    at = AppTest.from_string(_view_script("experiments"), default_timeout=30)
+    at.run()
+    assert not at.exception, at.exception
+    next(b for b in at.button if b.label.startswith("Usar la verdad sintética")).click().run()
+    assert not at.exception, at.exception
+    assert len(ctx.experiments.list_ground_truths(pid)) == 1
+
+    next(t for t in at.text_input if t.label == "Nombre").input("<b>Base</b>")
+    next(b for b in at.button if b.label == "Crear experimento").click().run()
+    assert not at.exception, at.exception
+    exps = ctx.experiments.list_experiments(pid)
+    assert [e.name for e in exps] == ["<b>Base</b>"]
+
+    next(b for b in at.button if b.label == "Ejecutar").click().run()
+    assert not at.exception, at.exception
+    runs = ctx.experiments.runs(exps[0].id)
+    assert len(runs) == 1 and runs[0].status == "completed"
+    assert "<b>Base</b>" not in _html(at)  # nombres escapados
+
+    next(b for b in at.button if b.label == "Valorar").click().run()
+    assert not at.exception, at.exception
+    assert ctx.experiments.runs(exps[0].id)[0].ratings == 1
+    assert len(ctx.experiments.compare(pid)) == 1

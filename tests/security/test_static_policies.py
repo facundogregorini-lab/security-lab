@@ -237,3 +237,24 @@ def test_source_reader_never_writes() -> None:
     ):
         assert token not in text, token
     assert "O_NOFOLLOW" in text and "followlinks=False" in text
+
+
+def test_rating_only_from_human_ui() -> None:
+    callers = set()
+    for path in _python_files():
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and node.attr == "rate":
+                callers.add(str(path.relative_to(REPO_ROOT)))
+    assert callers <= {"app/views/experiments.py"}, callers
+
+
+def test_ground_truth_unreachable_from_model_side() -> None:
+    """Ni el pipeline ni la pasarela pueden leer la verdad de referencia."""
+    forbidden = ("security_lab.experiments", "security_lab.domain.ground_truth")
+    for sub in ("pipeline", "llm"):
+        for path in (REPO_ROOT / "src/security_lab" / sub).rglob("*.py"):
+            text = path.read_text(encoding="utf-8")
+            bad = {m for m in _imports(ast.parse(text)) if m.startswith(forbidden)}
+            assert not bad, f"{path.name}: {bad}"
+            assert "GroundTruthRow" not in text and "ground_truths" not in text, path.name

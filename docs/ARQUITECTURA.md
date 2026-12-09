@@ -402,10 +402,11 @@ security-lab/
 │   ├── services/ models                                                    ✅
 │   ├── domain/ ai                  tareas, sugerencias y atribución        ✅
 │   ├── pipeline/ service · schemas · prompts · prompts/*.md                ✅
-│   ├── experiments/                                                        F5
+│   ├── domain/ ground_truth        verdad de referencia y cotejo           ✅
+│   ├── experiments/ service · metrics                                      ✅
 │   └── lab/                                                                F6
 ├── docker/lab/compose.yaml                                                 F6
-├── data/ fixtures/ ✅ · synthetic/ (generado, no versionado) ✅ · ground_truth/ F5
+├── data/ fixtures/ ✅ · synthetic/ (generado, no versionado) ✅ · verdad de referencia en BD (F5) ✅
 ├── scripts/generate_synthetic.py                                          ✅
 └── tests/ unit/ · integration/ · security/ · llm/                          ✅
 ```
@@ -423,7 +424,7 @@ trabajo y presentar un resumen con lo implementado, las limitaciones y los sigui
 | **2. Importación y hallazgos** | Importadores, `Finding` con origen, huellas, dedup determinista, datos sintéticos, informes | Ficheros enormes o profundos, XXE y billion laughs, secretos nunca almacenados, origen inmutable en BD, inyección como dato inerte, inyección de fórmulas CSV, escape Markdown/HTML | ✅ |
 | **3. Pasarela de modelos** | Proveedores, registro, alta de modelos en la interfaz, redacción completa, coste, caché, proveedor simulado | Ningún secreto sale (proveedor espía), claves solo por entorno, sin tool calling | ✅ |
 | **4. Pipeline de IA** | Tareas, prompts versionados, enriquecimientos, atribución, revisión humana, análisis de código en solo lectura | Inyección de prompt en hallazgos y código, traversal y symlinks, la IA no puede cambiar el origen ni el alcance | ✅ |
-| **5. Experimentos y métricas** | Tres modalidades, datasets congelados, verdad de referencia, repetición, comparación y exportación | Repetición con la misma clave, aislamiento entre ejecuciones | ⏳ |
+| **5. Experimentos y métricas** | Tres modalidades, datasets congelados, verdad de referencia, repetición, comparación y exportación | Repetición con la misma clave, aislamiento entre ejecuciones | ✅ |
 | **6. Laboratorio Docker** | Compose con Juice Shop, ZAP, Semgrep y Trivy en red interna, acciones cerradas | Red interna sin salida, argv fijo, destinos validados por `ScopeGuard` | ⏳ |
 | **7. Endurecimiento** | Modelo de amenazas completo, revisión de dependencias, documentación final | Revisión de toda la batería | ⏳ |
 
@@ -566,3 +567,48 @@ trabajo y presentar un resumen con lo implementado, las limitaciones y los sigui
     página espera hasta terminar.
   - Los prompts no se han evaluado todavía con modelos reales; la calidad se medirá en la
     fase 5 frente a la verdad de referencia.
+
+### 9.6 Registro de la fase 5
+
+- **Implementado:**
+  - Verdad de referencia (`domain/ground_truth.py`): vulnerabilidades conocidas con
+    ubicaciones de código (ruta y línea ±3, con CWE si el hallazgo lo indica),
+    dependencia (paquete y versión) o URL (ruta, parámetro y método). Se guarda por
+    versión con su SHA-256 y no se puede editar. La verdad sintética de Juice Shop se
+    deriva de los propios informes y del código sintético.
+  - Experimentos (`experiments/service.py`): condiciones congeladas en la BD (modalidad,
+    modelo, informes con hash del conjunto, ruta de código y verdad de referencia).
+    Ejecución con repeticiones sin caché, manifiesto de reproducibilidad con clave de
+    equivalencia (modelo y versión informada, proveedor, parámetros, prompts con hash,
+    hash del código, versiones de herramientas) y métricas congeladas al terminar.
+  - Métricas (`experiments/metrics.py`, funciones puras): vulnerabilidades detectadas y
+    recall, precisión y falsos positivos, **atribuidas al modelo** (solo las que ninguna
+    herramienta del conjunto detectó), solapamiento con herramientas, recall sobre lo
+    presente en el código enviado, exactitud de la clasificación, falsos positivos
+    filtrados, verdaderos positivos descartados, concordancia de CWE (aproximación
+    automática a la calidad de las recomendaciones), intervenciones humanas, tiempo,
+    tokens y coste.
+  - Valoración humana (1–5) de las recomendaciones por ejecución, solo desde la interfaz.
+  - Comparación con media ± desviación entre repeticiones y exportación CSV/JSON
+    (manifiestos incluidos), auditada.
+  - Sección *Experimentos*: comparación con gráficos, experimentos y repeticiones con
+    detalle y manifiesto, alta de experimentos, verdad de referencia y modalidades.
+  - Las ejecuciones de IA guardan los modelos que informó el proveedor (migración 0006).
+- **Tests:** 232 en total (17 nuevos). Reglas de cotejo y de atribución, calidad de la
+  clasificación, verdad de referencia nunca enviada al modelo (ni sus identificadores),
+  modalidad de código sin resultados de herramientas, repeticiones con la misma clave y
+  sin caché, cambio de modelo o de código que cambia la clave, aislamiento entre
+  ejecuciones, triggers que congelan experimentos, ejecuciones y verdad de referencia,
+  valoración solo humana, CSV sin fórmulas, políticas estáticas (el lado del modelo no
+  puede importar la verdad de referencia) y un test de interfaz del flujo completo.
+- **Limitaciones:**
+  - El cotejo por ubicación es aproximado: una detección correcta a más de 3 líneas o
+    con otro CWE cuenta como falso positivo, y una propuesta en la línea correcta con un
+    problema distinto sin CWE cuenta como acierto.
+  - La "calidad de las recomendaciones" automática solo mide la concordancia de CWE; la
+    valoración real es la humana, que es opcional.
+  - El tiempo de las herramientas no se mide todavía (se importan informes ya
+    generados); llegará con el laboratorio Docker.
+  - Las ejecuciones son síncronas y secuenciales.
+  - Con la verdad sintética los números solo sirven para validar el método, no para
+    juzgar modelos.

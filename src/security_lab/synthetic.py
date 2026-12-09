@@ -15,6 +15,7 @@ import json
 import random
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlsplit
 
 SCHEMA_VERSION = "1"
 
@@ -659,6 +660,30 @@ def generate_source() -> dict[str, str]:
             18,
             ts,
         ),
+        "routes/updateProductReviews.ts": _code_file(
+            {
+                14: "module.exports = function productReviews () {",
+                15: "  return (req, res, next) => {",
+                16: "    const user = security.authenticatedUsers.from(req)",
+                17: "    const message = req.body.message",
+                18: "    db.reviewsCollection.update({ _id: req.body.id }, { $set: { message } }, { multi: true })",
+                19: "      .then(result => res.json(result)).catch(next) }",
+                20: "}",
+            },
+            21,
+            ts,
+        ),
+        "frontend/src/app/search-result/search-result.component.ts": _code_file(
+            {
+                148: "  filterTable () {",
+                149: "    let queryParam: string = this.route.snapshot.queryParams.q",
+                150: "    if (queryParam) { queryParam = queryParam.trim()",
+                151: "      this.searchValue = this.sanitizer.bypassSecurityTrustHtml(queryParam) }",
+                152: "  }",
+            },
+            153,
+            ts,
+        ),
         "routes/version.ts": _code_file(
             {
                 10: "module.exports = function retrieveAppVersion () {",
@@ -670,3 +695,60 @@ def generate_source() -> dict[str, str]:
             ts,
         ),
     }
+
+
+def ground_truth(seed: int = 42) -> dict[str, Any]:
+    """Verdad de referencia (formato ``GroundTruth``) de los informes y el código sintéticos.
+
+    Se deriva de los propios informes: cada resultado etiquetado como verdadero positivo
+    aporta su ubicación a la vulnerabilidad conocida correspondiente. Se añaden las
+    vulnerabilidades que solo están en el código (``CODE_ONLY_VULNS``).
+    """
+    bundle = generate(seed)
+    verdict = {x["synthetic_id"]: x for x in bundle.labels["findings"]}
+    locations: dict[str, list[dict[str, Any]]] = {}
+
+    def add(sid: str, loc: dict[str, Any]) -> None:
+        lab = verdict.get(sid)
+        if lab and lab["label"] == "tp" and lab["vuln_id"]:
+            locations.setdefault(lab["vuln_id"], []).append(loc)
+
+    semgrep = json.loads(bundle.files["synthetic-semgrep.json"])
+    for r in semgrep["results"]:
+        add(
+            r["extra"]["metadata"]["x-synthetic-id"],
+            {"kind": "code", "file": r["path"], "line_start": r["start"]["line"]},
+        )
+    trivy = json.loads(bundle.files["synthetic-trivy.json"])
+    for res in trivy["Results"]:
+        for v in res.get("Vulnerabilities") or []:
+            add(
+                v["x-synthetic-id"],
+                {"kind": "dependency", "package": v["PkgName"], "version": v["InstalledVersion"]},
+            )
+        for s in res.get("Secrets") or []:
+            add(
+                s["x-synthetic-id"],
+                {"kind": "code", "file": res["Target"], "line_start": s["StartLine"]},
+            )
+    zap = json.loads(bundle.files["synthetic-zap.json"])
+    for site in zap["site"]:
+        for a in site["alerts"]:
+            for inst in a["instances"]:
+                add(
+                    inst["x-synthetic-id"],
+                    {
+                        "kind": "url",
+                        "url_path": urlsplit(inst["uri"]).path or "/",
+                        "method": inst["method"],
+                        "param": inst["param"],
+                    },
+                )
+    vulns = []
+    for v in KNOWN_VULNS + CODE_ONLY_VULNS:
+        locs = list(locations.get(v["id"], []))
+        if "file" in v:
+            locs.append({"kind": "code", "file": v["file"], "line_start": v["line"]})
+        if locs:
+            vulns.append({"id": v["id"], "cwe": v["cwe"], "title": v["title"], "locations": locs})
+    return {"name": "Juice Shop sintético", "version": f"seed-{seed}", "vulns": vulns}

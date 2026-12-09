@@ -7,13 +7,14 @@ Herramienta **local** con dos objetivos:
    en tareas de seguridad (detección, clasificación, deduplicación, priorización
    y remediación), con resultados reproducibles.
 
-> Estado: **fases 0 a 4 completadas**: base del proyecto, registro de auditoría,
+> Estado: **fases 0 a 5 completadas**: base del proyecto, registro de auditoría,
 > interfaz con 5 secciones, proyectos y alcance autorizado con aprobación humana,
 > importación y deduplicación de resultados de Semgrep, Trivy y OWASP ZAP, y pasarela de
 > modelos de IA (Ollama, servidores compatibles con OpenAI, OpenAI y Anthropic) con
 > ocultación de secretos, coste y caché, y análisis con IA (clasificación de hallazgos y
 > revisión de código en solo lectura) cuyos resultados son sugerencias que revisa una
-> persona. Ver [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md)
+> persona; y experimentos repetibles con métricas frente a una verdad de referencia.
+> Ver [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md)
 > para la arquitectura y el plan completo.
 
 ## Requisitos (macOS)
@@ -63,7 +64,8 @@ La interfaz solo escucha en `127.0.0.1`: no es accesible desde otros equipos.
 1. **Dashboard**: estado general e integridad del registro de auditoría.
 2. **Proyectos y alcance**: proyectos propios, entornos (laboratorio o autorizado), solicitudes
    de ampliación con aprobación humana, revocación y comprobación de destinos.
-3. **Experimentos**: modalidades, ejecuciones y comparación de modelos *(fase 5)*.
+3. **Experimentos**: experimentos con condiciones congeladas, repeticiones, métricas,
+   comparación entre modelos y exportación.
 4. **Hallazgos e informes**: importación de Semgrep (JSON/SARIF), Trivy (JSON) y OWASP ZAP
    (JSON/XML); filtros, detalle, duplicados, análisis con IA, informes y exportación
    (Markdown, CSV, JSON).
@@ -159,6 +161,19 @@ lee de rutas que hayas autorizado para *código estático*, sin seguir enlaces s
 
 Para probarlo sin código propio, abre *Código sintético de ejemplo* y pulsa **Generar y
 solicitar autorización**; después aprueba la solicitud en *Proyectos y alcance*.
+
+## Experimentos
+
+1. En *Experimentos → Verdad de referencia*, carga la lista de vulnerabilidades conocidas
+   del objetivo (JSON; el formato se muestra en la propia pestaña) o usa la sintética.
+2. En *Nuevo*, elige modalidad, informes, modelo y ruta de código. Las condiciones quedan
+   congeladas.
+3. En *Experimentos*, ejecútalo con varias repeticiones. Cada una guarda su manifiesto de
+   reproducibilidad y sus métricas, y puedes valorar de 1 a 5 sus recomendaciones.
+4. En *Comparación*, compara modalidades y modelos (media ± desviación) y exporta.
+
+Una vulnerabilidad solo se atribuye al modelo si ninguna herramienta del conjunto de
+datos la detectó. La verdad de referencia nunca se envía al modelo.
 
 ## Registro de auditoría
 

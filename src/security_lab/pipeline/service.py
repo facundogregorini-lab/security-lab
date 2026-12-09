@@ -23,7 +23,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import Select, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from security_lab.db.models import AIRun, AISuggestion, Finding, Project, Scan
@@ -82,6 +82,9 @@ class RunView:
     created_by: str
     started_at: str
     finished_at: str
+    models_reported: tuple[str, ...] = ()
+    prompts: tuple[dict[str, str], ...] = ()
+    model_snapshot: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -115,9 +118,12 @@ class _Totals:
     suggestions: int = 0
     discarded: int = 0
     errors: list[str] = field(default_factory=list)
+    models: set[str] = field(default_factory=set)
 
     def add(self, r: LLMResult[Any]) -> None:
         self.calls += 1
+        if r.model_reported:
+            self.models.add(r.model_reported[:100])
         self.failed += 0 if r.ok else 1
         self.tokens_in += r.tokens_in
         self.tokens_out += r.tokens_out
@@ -126,6 +132,21 @@ class _Totals:
         self.secrets += r.secrets_redacted
         if r.error:
             self.errors.append(r.error)
+
+
+@dataclass(frozen=True)
+class _RunOpts:
+    scan_ids: frozenset[int] | None = None
+    use_cache: bool = True
+
+
+def _tool_findings(project_id: int, opts: _RunOpts) -> Select[Finding]:
+    stmt = select(Finding).where(
+        Finding.project_id == project_id, Finding.origin == FindingOrigin.TOOL.value
+    )
+    if opts.scan_ids is not None:
+        stmt = stmt.where(Finding.scan_id.in_(opts.scan_ids))
+    return stmt
 
 
 def _run_view(r: AIRun) -> RunView:
@@ -153,6 +174,9 @@ def _run_view(r: AIRun) -> RunView:
         created_by=r.created_by,
         started_at=r.started_at,
         finished_at=r.finished_at,
+        models_reported=tuple(r.models_reported or ()),
+        prompts=tuple(r.prompts),
+        model_snapshot=dict(r.model_snapshot),
     )
 
 
@@ -233,7 +257,16 @@ class AIPipeline:
         model_id: int,
         mode: ExperimentMode,
         code_root: str | None = None,
+        scan_ids: frozenset[int] | None = None,
+        use_cache: bool = True,
     ) -> RunView:
+        """Ejecuta las tareas de IA de ``mode``.
+
+        ``scan_ids`` limita los hallazgos de herramientas a un conjunto congelado (los
+        experimentos lo usan); ``use_cache=False`` fuerza llamadas nuevas al modelo para
+        medir la variación entre repeticiones.
+        """
+        opts = _RunOpts(scan_ids, use_cache)
         model = self._models.get(model_id)
         if model is None:
             raise PipelineError("El modelo no existe")
@@ -303,7 +336,7 @@ class AIPipeline:
         status = RunStatus.COMPLETED
         try:
             if AITask.TRIAGE in prompts:
-                self._triage(actor, run_id, project_id, model, prompts[AITask.TRIAGE], totals)
+                self._triage(actor, run_id, project_id, model, prompts[AITask.TRIAGE], opts, totals)
             if snapshot is not None:
                 self._code_review(
                     actor,
@@ -313,6 +346,7 @@ class AIPipeline:
                     prompts[AITask.CODE_REVIEW],
                     snapshot,
                     mode,
+                    opts,
                     totals,
                 )
         except PolicyError as exc:
@@ -332,6 +366,7 @@ class AIPipeline:
             run.suggestions = totals.suggestions
             run.discarded = totals.discarded
             run.error = "; ".join(dict.fromkeys(totals.errors))[:2000]
+            run.models_reported = sorted(totals.models)
             run.finished_at = now_iso()
             view = _run_view(run)
         self._audit.record(
@@ -357,17 +392,11 @@ class AIPipeline:
         project_id: int,
         model: ModelConfigView,
         prompt: PromptSpec,
+        opts: _RunOpts,
         totals: _Totals,
     ) -> None:
         with self._sessions() as s:
-            rows = list(
-                s.scalars(
-                    select(Finding).where(
-                        Finding.project_id == project_id,
-                        Finding.origin == FindingOrigin.TOOL.value,
-                    )
-                )
-            )
+            rows = list(s.scalars(_tool_findings(project_id, opts)))
             for r in rows:
                 s.expunge(r)
         rows.sort(key=lambda r: (-Severity(r.severity).rank, r.id))
@@ -388,6 +417,7 @@ class AIPipeline:
                     f"{', '.join(refs)}). Cada línea es un objeto JSON con un hallazgo."
                 ),
                 schema=TriageOutput,
+                use_cache=opts.use_cache,
                 parts=[UntrustedPart("hallazgos", "\n".join(lines))],
             )
             totals.add(result)
@@ -499,17 +529,13 @@ class AIPipeline:
         prompt: PromptSpec,
         snapshot: SourceSnapshot,
         mode: ExperimentMode,
+        opts: _RunOpts,
         totals: _Totals,
     ) -> None:
         with self._sessions() as s:
             tool_findings = [
                 (f.id, f.dedup_key, f.file_path, f.line_start, f.title, list(f.cwe))
-                for f in s.scalars(
-                    select(Finding).where(
-                        Finding.project_id == project_id,
-                        Finding.origin == FindingOrigin.TOOL.value,
-                    )
-                )
+                for f in s.scalars(_tool_findings(project_id, opts))
             ]
         tool_keys = {key: fid for fid, key, *_ in tool_findings}
         seen_keys: set[str] = set()
@@ -550,6 +576,7 @@ class AIPipeline:
                     + ", ".join(sorted(files))
                 ),
                 schema=CodeReviewOutput,
+                use_cache=opts.use_cache,
                 parts=parts,
             )
             totals.add(result)

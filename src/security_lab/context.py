@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from security_lab.config import Settings, get_settings
 from security_lab.db.session import get_engine, make_session_factory, run_migrations
+from security_lab.experiments.service import ExperimentService
 from security_lab.llm.credentials import KeySource
 from security_lab.llm.gateway import LLMGateway
 from security_lab.llm.http import HttpClient
@@ -37,6 +38,7 @@ class AppContext:
     models: ModelService
     reader: ReadOnlySourceReader
     ai: AIPipeline
+    experiments: ExperimentService
 
 
 def build_context(
@@ -63,6 +65,7 @@ def build_context(
     guard = ScopeGuard(sessions, audit, resolver)
     models = ModelService(sessions, audit, gateway, keys)
     reader = ReadOnlySourceReader(guard)
+    ai = AIPipeline(sessions, audit, gateway, models, reader)
     return AppContext(
         settings=settings,
         engine=engine,
@@ -75,5 +78,6 @@ def build_context(
         gateway=gateway,
         models=models,
         reader=reader,
-        ai=AIPipeline(sessions, audit, gateway, models, reader),
+        ai=ai,
+        experiments=ExperimentService(sessions, audit, ai, models, reader),
     )
