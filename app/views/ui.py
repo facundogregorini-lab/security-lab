@@ -1,0 +1,100 @@
+"""Componentes visuales compartidos.
+
+Todo dato variable que se inserta en HTML pasa por ``html.escape``: los nombres de
+proyectos, destinos y motivos los escribe el usuario o vienen de informes externos.
+"""
+
+from __future__ import annotations
+
+from html import escape
+from typing import Literal
+
+import streamlit as st
+
+Tone = Literal["neutral", "indigo", "green", "amber", "red"]
+
+_CSS = """
+<style>
+.block-container {padding-top: 2.4rem; padding-bottom: 4rem; max-width: 1180px;}
+[data-testid="stSidebarNav"] a {border-radius: .55rem;}
+/* Tarjetas: st.container(border=True, key="card-...") */
+[class*="st-key-card"] {
+  background: #FFFFFF; border: 1px solid #E4E7EE !important; border-radius: 14px;
+  box-shadow: 0 1px 2px rgba(16,24,40,.04), 0 1px 3px rgba(16,24,40,.06);
+}
+.sl-header {margin-bottom: 1.4rem;}
+.sl-eyebrow {font-size: .74rem; font-weight: 650; letter-spacing: .08em;
+  text-transform: uppercase; color: #6366F1; margin-bottom: .25rem;}
+.sl-title {font-size: 1.9rem; font-weight: 700; color: #111827; margin: 0; line-height: 1.2;}
+.sl-subtitle {color: #6B7280; font-size: .98rem; margin-top: .35rem; max-width: 760px;}
+.sl-stat {background: #FFFFFF; border: 1px solid #E4E7EE; border-radius: 14px;
+  padding: 1rem 1.15rem; box-shadow: 0 1px 2px rgba(16,24,40,.04);}
+.sl-stat-label {font-size: .8rem; color: #6B7280; font-weight: 550;}
+.sl-stat-value {font-size: 1.75rem; font-weight: 700; color: #111827; margin-top: .15rem;
+  font-variant-numeric: tabular-nums;}
+.sl-stat-hint {font-size: .78rem; color: #9CA3AF; margin-top: .1rem;}
+.sl-badge {display: inline-block; padding: .14rem .55rem; border-radius: 999px;
+  font-size: .74rem; font-weight: 600; line-height: 1.4; border: 1px solid transparent;
+  white-space: nowrap;}
+.sl-neutral {background: #F3F4F6; color: #374151; border-color: #E5E7EB;}
+.sl-indigo {background: #EEF2FF; color: #4338CA; border-color: #E0E7FF;}
+.sl-green {background: #ECFDF5; color: #047857; border-color: #D1FAE5;}
+.sl-amber {background: #FFFBEB; color: #B45309; border-color: #FEF3C7;}
+.sl-red {background: #FEF2F2; color: #B91C1C; border-color: #FEE2E2;}
+.sl-muted {color: #6B7280; font-size: .88rem;}
+.sl-card-title {font-weight: 650; font-size: 1rem; color: #111827; margin-bottom: .2rem;}
+.sl-mono {font-family: 'SF Mono', Menlo, Consolas, monospace; font-size: .86rem;
+  background: #F3F4F8; padding: .1rem .4rem; border-radius: 6px; word-break: break-all;}
+.sl-step {display: flex; align-items: center; gap: .7rem; padding: .45rem 0;
+  border-bottom: 1px dashed #EEF0F4; font-size: .92rem;}
+.sl-step:last-child {border-bottom: none;}
+.sl-dot {width: 1.55rem; height: 1.55rem; border-radius: 999px; display: inline-flex;
+  align-items: center; justify-content: center; font-size: .75rem; font-weight: 700;
+  flex-shrink: 0;}
+.sl-dot-done {background: #4F46E5; color: #fff;}
+.sl-dot-next {background: #EEF2FF; color: #4338CA; border: 1px solid #C7D2FE;}
+.sl-dot-todo {background: #F3F4F6; color: #9CA3AF;}
+</style>
+"""
+
+
+def inject_css() -> None:
+    st.html(_CSS)
+
+
+def page_header(eyebrow: str, title: str, subtitle: str = "") -> None:
+    sub = f'<div class="sl-subtitle">{escape(subtitle)}</div>' if subtitle else ""
+    st.html(
+        f'<div class="sl-header"><div class="sl-eyebrow">{escape(eyebrow)}</div>'
+        f'<h1 class="sl-title">{escape(title)}</h1>{sub}</div>'
+    )
+
+
+def stat(label: str, value: object, hint: str = "") -> None:
+    hint_html = f'<div class="sl-stat-hint">{escape(hint)}</div>' if hint else ""
+    st.html(
+        f'<div class="sl-stat"><div class="sl-stat-label">{escape(label)}</div>'
+        f'<div class="sl-stat-value">{escape(str(value))}</div>{hint_html}</div>'
+    )
+
+
+def badge(text: str, tone: Tone = "neutral") -> str:
+    """Devuelve HTML de una etiqueta (para combinar en ``st.html``)."""
+    return f'<span class="sl-badge sl-{tone}">{escape(text)}</span>'
+
+
+def mono(text: str) -> str:
+    return f'<span class="sl-mono">{escape(text)}</span>'
+
+
+def card(key: str) -> st.delta_generator.DeltaGenerator:
+    return st.container(border=True, key=f"card-{key}")
+
+
+def coming_soon(phase: int, text: str) -> None:
+    with card(f"soon-{phase}"):
+        st.html(
+            f"{badge(f'Fase {phase}', 'indigo')}"
+            f'<div class="sl-card-title" style="margin-top:.6rem">Próximamente</div>'
+            f'<div class="sl-muted">{escape(text)}</div>'
+        )

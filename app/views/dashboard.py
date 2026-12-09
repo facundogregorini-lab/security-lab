@@ -3,50 +3,119 @@ from __future__ import annotations
 import streamlit as st
 
 from security_lab import __version__
-from security_lab.domain.enums import ExperimentMode
+from views import ui
 from views.common import get_context
 
-MODE_LABELS = {
-    ExperimentMode.TOOLS_ONLY: "Herramientas sin IA",
-    ExperimentMode.AI_CODE_REVIEW: "IA sobre código propio (solo lectura)",
-    ExperimentMode.TOOLS_PLUS_AI: "Herramientas + análisis de IA",
-}
+MODES = [
+    (
+        "Herramientas sin IA",
+        "tools_only",
+        "Semgrep, Trivy y OWASP ZAP. Es la línea base con la que se compara todo lo demás.",
+    ),
+    (
+        "IA sobre código propio",
+        "ai_code_review",
+        "El modelo revisa el código en solo lectura, sin ver los resultados de las herramientas.",
+    ),
+    (
+        "Herramientas + IA",
+        "tools_plus_ai",
+        "La IA clasifica, deduplica, prioriza y propone remediaciones sobre los hallazgos.",
+    ),
+]
+
+PHASES = [
+    "Base, auditoría e interfaz",
+    "Proyectos y alcance autorizado",
+    "Importación y hallazgos",
+    "Pasarela de modelos y redacción de secretos",
+    "Pipeline de IA y revisión humana",
+    "Experimentos y métricas",
+    "Laboratorio Docker (Juice Shop)",
+    "Endurecimiento y documentación",
+]
+DONE_PHASES = 2  # fases completadas
 
 
 def render() -> None:
     ctx = get_context()
-    st.title("📊 Dashboard")
-    st.caption(f"Security Lab {__version__} · MVP local · datos en `{ctx.settings.home}`")
+    ui.page_header(
+        "Resumen",
+        "Dashboard",
+        "Auditoría defensiva de aplicaciones propias y laboratorio para comparar modelos de IA.",
+    )
 
     report = ctx.audit.verify()
-    c1, c2, c3 = st.columns(3)
-    c1.metric("Entradas de auditoría", report.entries_checked)
-    c2.metric("Integridad del registro", "OK" if report.ok else "ALTERADO")
-    c3.metric("Avisos de integridad", len(report.warnings))
+    pending = ctx.scope.count_pending()
+    c1, c2, c3, c4 = st.columns(4)
+    with c1:
+        ui.stat("Proyectos", ctx.projects.count_projects(), "activos")
+    with c2:
+        ui.stat("Solicitudes pendientes", pending, "ampliaciones de alcance")
+    with c3:
+        ui.stat("Eventos auditados", report.entries_checked, "registro de solo anexado")
+    with c4:
+        ui.stat(
+            "Integridad",
+            "Correcta" if report.ok else "Alterada",
+            f"{len(report.warnings)} avisos" if report.warnings else "sin avisos",
+        )
+
     if not report.ok:
         st.error(
             "Se detectaron manipulaciones en el registro de auditoría. "
-            "Revisa **Modelos y configuración → Auditoría**."
+            "Revísalo en **Modelos y configuración → Auditoría**.",
+            icon=":material/gpp_bad:",
         )
+    if pending:
+        with ui.card("pending"):
+            left, right = st.columns([4, 1], vertical_alignment="center")
+            left.html(
+                f"{ui.badge('Acción requerida', 'amber')} "
+                f'<span class="sl-muted">Hay {pending} solicitud(es) de ampliación de '
+                f"alcance esperando una decisión humana.</span>"
+            )
+            page = st.session_state.get("_pages", {}).get("proyectos")
+            if page is not None:
+                right.page_link(page, label="Revisar", icon=":material/arrow_forward:")
 
+    st.write("")
     st.subheader("Modalidades de experimentación")
-    for mode, label in MODE_LABELS.items():
-        st.markdown(f"- **{label}** (`{mode.value}`)")
+    cols = st.columns(3)
+    for col, (title, code, text) in zip(cols, MODES, strict=True):
+        with col, ui.card(f"mode-{code}"):
+            st.html(
+                f'<div class="sl-card-title">{title}</div>'
+                f'<div style="margin:.15rem 0 .55rem">{ui.mono(code)}</div>'
+                f'<div class="sl-muted">{text}</div>'
+            )
 
-    st.subheader("Estado del desarrollo")
-    st.table(
-        {
-            "Fase": ["0", "1", "2", "3", "4", "5", "6", "7"],
-            "Contenido": [
-                "Base, auditoría, interfaz",
-                "Proyectos y alcance autorizado",
-                "Importación y hallazgos",
-                "Pasarela de modelos y redacción de secretos",
-                "Pipeline de IA y revisión humana",
-                "Experimentos y métricas",
-                "Laboratorio Docker (Juice Shop)",
-                "Endurecimiento y documentación final",
-            ],
-            "Estado": ["✅", "⏳", "⏳", "⏳", "⏳", "⏳", "⏳", "⏳"],
-        }
-    )
+    st.write("")
+    left, right = st.columns([3, 2])
+    with left:
+        st.subheader("Hoja de ruta")
+        with ui.card("roadmap"):
+            rows = []
+            for i, name in enumerate(PHASES):
+                if i < DONE_PHASES:
+                    dot, tag = "sl-dot-done", ui.badge("Completada", "green")
+                elif i == DONE_PHASES:
+                    dot, tag = "sl-dot-next", ui.badge("Siguiente", "indigo")
+                else:
+                    dot, tag = "sl-dot-todo", ""
+                rows.append(
+                    f'<div class="sl-step"><span class="sl-dot {dot}">{i}</span>'
+                    f'<span style="flex:1">{name}</span>{tag}</div>'
+                )
+            st.html("".join(rows))
+    with right:
+        st.subheader("Entorno")
+        with ui.card("env"):
+            st.html(
+                f'<div class="sl-muted">Versión</div><div style="margin-bottom:.6rem">'
+                f"{ui.mono(__version__)}</div>"
+                f'<div class="sl-muted">Datos locales</div><div style="margin-bottom:.6rem">'
+                f"{ui.mono(str(ctx.settings.home))}</div>"
+                f'<div class="sl-muted">Acceso</div><div>{ui.badge("Solo esta máquina", "green")}'
+                f" {ui.badge('127.0.0.1', 'neutral')}</div>"
+            )

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import getpass
+
 import streamlit as st
 
 from security_lab.context import AppContext, build_context
@@ -10,5 +12,5 @@ def get_context() -> AppContext:
     return build_context()
 
 
-def phase_notice(phase: int, what: str) -> None:
-    st.info(f"**Disponible en la fase {phase}.** {what}", icon="🚧")
+def current_user() -> str:
+    return getpass.getuser()

@@ -15,9 +15,16 @@ pytestmark = pytest.mark.security
 
 CODE_DIRS = [REPO_ROOT / "src", REPO_ROOT / "app"]
 
-# Módulo (ruta relativa al repo) -> imports peligrosos permitidos. Vacío en la fase 0.
+# Módulo (ruta relativa al repo) -> imports peligrosos permitidos, con su justificación.
 # Fase 3 añadirá los proveedores de IA (red); fase 6 el ejecutor de laboratorio (subprocess).
-ALLOWED_DANGEROUS_IMPORTS: dict[str, set[str]] = {}
+ALLOWED_DANGEROUS_IMPORTS: dict[str, set[str]] = {
+    # Solo resolución DNS para validar destinos (getaddrinfo); no abre conexiones.
+    "src/security_lab/policies/scope_guard.py": {"socket"},
+}
+
+# Únicos ficheros que pueden aprobar ampliaciones de alcance: acciones explícitas de una
+# persona en la interfaz. El pipeline, los proveedores de IA y el laboratorio nunca.
+APPROVAL_CALLERS = {"app/views/projects.py"}
 
 DANGEROUS_MODULES = {
     "subprocess",
@@ -107,3 +114,26 @@ def test_example_env_has_no_values() -> None:
         if stripped and not stripped.startswith("#"):
             key, _, value = stripped.partition("=")
             assert value == "", f"{key} no debe tener valor en .env.example"
+
+
+def test_socket_only_used_for_dns_resolution() -> None:
+    tree = ast.parse((REPO_ROOT / "src/security_lab/policies/scope_guard.py").read_text())
+    used = {
+        node.attr
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Attribute)
+        and isinstance(node.value, ast.Name)
+        and node.value.id == "socket"
+    }
+    assert used <= {"getaddrinfo", "IPPROTO_TCP"}, used
+
+
+def test_scope_approval_only_from_human_ui() -> None:
+    callers = set()
+    for path in _python_files():
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and node.attr == "approve_request":
+                callers.add(str(path.relative_to(REPO_ROOT)))
+    callers.discard("src/security_lab/services/scope.py")  # definición
+    assert callers <= APPROVAL_CALLERS, callers - APPROVAL_CALLERS

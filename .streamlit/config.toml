@@ -14,3 +14,29 @@ serverAddress = "localhost"
 [client]
 toolbarMode = "minimal"
 showErrorDetails = false
+
+# Tema visual: limpio y moderno. Sin fuentes externas (tipografía del sistema).
+[theme]
+base = "light"
+primaryColor = "#4F46E5"
+backgroundColor = "#F6F7FB"
+secondaryBackgroundColor = "#EEF0F6"
+textColor = "#111827"
+linkColor = "#4F46E5"
+linkUnderline = false
+borderColor = "#E4E7EE"
+showWidgetBorder = true
+baseRadius = "0.7rem"
+buttonRadius = "0.6rem"
+font = "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Segoe UI', Roboto, sans-serif"
+headingFont = "-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Inter', 'Segoe UI', Roboto, sans-serif"
+codeFont = "'SF Mono', Menlo, Consolas, monospace"
+headingFontWeights = [700, 650, 600, 600, 600, 600]
+headingFontSizes = ["2rem", "1.35rem", "1.1rem", "1rem", "0.95rem", "0.9rem"]
+baseFontSize = 15
+dataframeHeaderBackgroundColor = "#F3F4F8"
+showSidebarBorder = true
+
+[theme.sidebar]
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F3F4F8"

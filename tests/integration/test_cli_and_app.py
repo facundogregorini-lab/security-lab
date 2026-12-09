@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+import streamlit as st
 from streamlit.testing.v1 import AppTest
 
 from security_lab import cli
@@ -15,8 +16,10 @@ def env_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     home = tmp_path / "home"
     monkeypatch.setenv("SECURITY_LAB_HOME", str(home))
     get_settings.cache_clear()
+    st.cache_resource.clear()  # el contexto de la interfaz se cachea por proceso
     yield home
     get_settings.cache_clear()
+    st.cache_resource.clear()
 
 
 def test_cli_init_verify_checkpoint(env_home: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -31,24 +34,81 @@ def test_cli_init_verify_checkpoint(env_home: Path, capsys: pytest.CaptureFixtur
     assert cli.main(["verify-audit", "--checkpoint", bad]) == 1
 
 
+def _html(at: AppTest) -> str:
+    """Todo el HTML renderizado, incluido el de tarjetas y pestañas anidadas."""
+    out: list[str] = []
+
+    def walk(node: object) -> None:
+        if getattr(node, "type", None) == "html":
+            out.append(node.proto.body)  # type: ignore[attr-defined]
+        for child in getattr(node, "children", {}).values():
+            walk(child)
+
+    walk(at._tree)
+    return "\n".join(out)
+
+
 def test_main_app_runs(env_home: Path) -> None:
     at = AppTest.from_file(str(REPO_ROOT / "app" / "main.py"), default_timeout=30)
     at.run()
-    assert not at.exception
-    assert at.title[0].value == "📊 Dashboard"
+    assert not at.exception, at.exception
+    assert "Dashboard" in _html(at)
+
+
+def _view_script(module: str) -> str:
+    return (
+        "import sys\n"
+        f"sys.path.insert(0, {str(REPO_ROOT / 'app')!r})\n"
+        "from views import ui\n"
+        "ui.inject_css()\n"
+        f"from views import {module}\n"
+        f"{module}.render()\n"
+    )
 
 
 @pytest.mark.parametrize(
     "module", ["dashboard", "projects", "experiments", "findings", "models_config"]
 )
-def test_every_section_renders(env_home: Path, module: str) -> None:
-    script = (
-        "import sys\n"
-        f"sys.path.insert(0, {str(REPO_ROOT / 'app')!r})\n"
-        f"from views import {module}\n"
-        f"{module}.render()\n"
-    )
-    at = AppTest.from_string(script, default_timeout=30)
+def test_every_section_renders_empty(env_home: Path, module: str) -> None:
+    at = AppTest.from_string(_view_script(module), default_timeout=30)
     at.run()
     assert not at.exception, at.exception
-    assert at.title
+
+
+def test_projects_section_with_data(env_home: Path, tmp_path: Path) -> None:
+    from security_lab.context import build_context
+    from security_lab.domain.scope import ActorKind, EnvironmentKind, ScopeKind, TestType
+
+    ctx = build_context()
+    p = ctx.projects.create_project("ana", "Juice <b>Shop</b>")
+    e = ctx.projects.create_environment("ana", p.id, "lab", EnvironmentKind.LAB)
+    ctx.scope.request_change(
+        actor="modelo",
+        actor_kind=ActorKind.AI,
+        project_id=p.id,
+        environment_id=e.id,
+        kind=ScopeKind.HOST,
+        value="127.0.0.1:3000",
+        test_types=[TestType.DYNAMIC_PASSIVE, TestType.DYNAMIC_ACTIVE],
+        reason="<script>x</script>",
+    )
+    at = AppTest.from_string(_view_script("projects"), default_timeout=30)
+    at.run()
+    assert not at.exception, at.exception
+    html = _html(at)
+    assert "127.0.0.1:3000" in html
+    # El contenido introducido por usuarios o modelos se escapa al insertarse en HTML.
+    assert "<script>x</script>" not in html
+    assert "&lt;script&gt;" in html
+
+    # Aprobar sin las declaraciones falla y no crea alcance.
+    approve = next(b for b in at.button if b.label == "Aprobar")
+    approve.click().run()
+    assert at.error
+    assert ctx.scope.list_entries(p.id) == []
+
+    for cb in at.checkbox:
+        cb.check()
+    next(b for b in at.button if b.label == "Aprobar").click().run()
+    assert not at.exception, at.exception
+    assert len(ctx.scope.list_entries(p.id)) == 1

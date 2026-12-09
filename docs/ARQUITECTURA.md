@@ -1,6 +1,6 @@
 # Security Lab: arquitectura, estructura y plan de desarrollo (MVP local)
 
-> Estado: **arquitectura aprobada** · **fase 0 completada**. Registro de cambios por fase en §9.
+> Estado: **arquitectura aprobada** · **fases 0 y 1 completadas**. Registro de cambios por fase en §9.
 
 ## 1. Objetivos y límites
 
@@ -19,13 +19,13 @@ autorizados, explotación activa y ejecución de cualquier acción propuesta por
 
 | # | Invariante | Cómo se garantiza | Desde |
 |---|-----------|-------------------|-------|
-| S1 | Las pruebas dinámicas solo van contra laboratorios aislados o destinos autorizados | `ScopeGuard`: lista de permitidos por proyecto, resolución DNS y comprobación de IP, denegación por defecto | F1 |
+| S1 | Las pruebas dinámicas solo van contra laboratorios aislados o destinos autorizados | `ScopeGuard` (§2.2): denegación por defecto, entradas aprobadas por proyecto y tipo de prueba, resolución DNS con todas las IP comprobadas e IP fijadas para la ejecución | F1 |
 | S2 | El modelo no tiene acceso a terminal, red ni credenciales | El modelo solo devuelve JSON validado con Pydantic; no existe ningún camino "salida del LLM → subprocess/red". Test estático (AST) que prohíbe `subprocess`, `os.system`, `eval`/`exec`, `pickle`, `shell=True` y librerías de red fuera de una lista de módulos revisados | F0 |
 | S3 | Sin acceso a producción ni a credenciales reales | Los destinos de producción no se pueden registrar para pruebas dinámicas; código montado en solo lectura; laboratorio sin salida a Internet; datos sintéticos | F1/F6 |
 | S4 | Ningún secreto llega a un proveedor de IA | Redacción obligatoria antes de **cualquier** proveedor (también local); marcadores `[[SECRET_n]]` cuyo mapa nunca sale de la máquina. En F0 ya se redacta todo lo que entra en auditoría | F0/F3 |
 | S5 | Todas las operaciones se registran y las manipulaciones se detectan | §2.1 | F0 |
-| S6 | Ampliar el alcance requiere aprobación humana | `ScopeChangeRequest` `pending → approved/rejected`; ni el sistema ni el modelo pueden aprobar; decisión auditada | F1 |
-| S7 | Informes y código analizado son datos no confiables | §2.2 | F0 |
+| S6 | Ampliar el alcance requiere aprobación humana | Las entradas de alcance solo nacen al aprobar una solicitud (también lo impone un trigger SQLite); `approve_request` exige `ActorKind.HUMAN` y tres declaraciones; un test estático garantiza que solo la interfaz la invoca | F1 |
+| S7 | Informes y código analizado son datos no confiables | §2.3 | F0 |
 | S8 | La interfaz solo es accesible localmente | Streamlit en `127.0.0.1`, XSRF activado, telemetría desactivada (verificado por test) | F0 |
 
 **Tests de seguridad en todas las fases.** Cada fase añade tests en `tests/security/`
@@ -52,7 +52,37 @@ queda documentado y verificado, no supuesto.
 Los detalles de cada entrada pasan por la redacción de secretos antes de escribirse. Las
 acciones se validan con un patrón cerrado.
 
-### 2.2 Contenido no confiable
+### 2.2 Alcance autorizado (`ScopeGuard`)
+
+- **Entornos:** `lab` (laboratorio aislado: solo IP de loopback o privadas) y `authorized`
+  (no productivo, con autorización documentada: admite IP públicas solo si están aprobadas).
+- **Entradas:** `host[:puerto]`, `url_prefix` (respeta los límites de segmento: `/api` no
+  cubre `/apix`), `cidr` (como mucho /16 en IPv4 y /48 en IPv6) y `path` (directorio de
+  código; no se admite la raíz ni la carpeta personal entera). Cada entrada enumera los
+  tipos de prueba permitidos: `static_code`, `dependency_scan`, `dynamic_passive` y
+  `dynamic_active`. El escaneo activo nunca va incluido por defecto.
+- **Solicitud → aprobación:** la persona que aprueba confirma que tiene autorización
+  expresa, que no es producción y que no hay credenciales reales. En entornos
+  `authorized` también tiene que indicar una referencia (documento, correo o ticket). Las
+  solicitudes propuestas por IA se marcan de forma destacada. Rechazar, cancelar o revocar
+  no requiere aprobación, pero se audita.
+- **Comprobación de URL:** solo `http`/`https`; se rechazan credenciales en la URL, rutas
+  con `..`, barras invertidas y formas numéricas engañosas del host (`2130706433`,
+  `0x7f.1`, `0177.0.0.1`). Se resuelven **todas** las IP y todas deben cumplir la política;
+  las direcciones IPv4 mapeadas en IPv6 se normalizan.
+- **Rangos siempre prohibidos:** `0.0.0.0/8`, link-local (incluidos los metadatos cloud
+  `169.254.169.254`), CGNAT, multicast, reservados, `::`, `fe80::/10`, `ff00::/8` y los
+  metadatos de AWS en IPv6.
+- **DNS rebinding:** la decisión devuelve `pinned_ips`. El ejecutor del laboratorio (F6)
+  debe conectar a esas IP y no volver a resolver. Cada comprobación vuelve a resolver, así
+  que un cambio de DNS posterior a la aprobación se detecta.
+- **Rutas:** se canonicalizan resolviendo enlaces simbólicos; se rechazan `..` y los
+  enlaces que escapan del directorio autorizado.
+- **Todas las decisiones** (permitidas y denegadas) se registran en auditoría.
+- `scope_guard.py` es el único módulo con permiso para importar `socket`, y un test
+  comprueba que solo usa `getaddrinfo`.
+
+### 2.3 Contenido no confiable
 
 - Todo texto de origen externo (código, informes de Semgrep/Trivy/ZAP, respuestas HTTP)
   se envía al modelo dentro de un bloque delimitado con un marcador aleatorio por
@@ -199,6 +229,13 @@ depende de nada. La interfaz nunca toca la base de datos ni los proveedores dire
 | **Hallazgos e informes** | Importar resultados, hallazgos por origen y modalidad, revisión humana, informes exportables |
 | **Modelos y configuración** | Alta y prueba de modelos, precios, políticas y visor y verificación de auditoría |
 
+**Estilo visual:** limpio y moderno. Fondo gris muy claro, contenido en tarjetas blancas
+con esquinas redondeadas y sombra sutil, acento índigo, iconos lineales (Material
+Symbols), cifras destacadas en tarjetas y etiquetas de estado de colores. Usa la
+tipografía del sistema (SF Pro en macOS) y no carga fuentes ni recursos externos. El tema
+está en `.streamlit/config.toml` y los componentes en `app/views/ui.py`. Todo dato
+variable insertado en HTML se escapa.
+
 ### 6.2 Pipeline de análisis
 
 ```
@@ -253,13 +290,14 @@ security-lab/
 ├── docs/ARQUITECTURA.md                                                    ✅
 ├── app/
 │   ├── main.py                       navegación de 5 secciones             ✅
-│   └── views/ dashboard · projects · experiments · findings · models_config ✅
+│   ├── views/ ui · dashboard · projects · experiments · findings · models_config ✅
+│   └── static/logo.svg                                                     ✅
 ├── src/security_lab/
 │   ├── config.py · context.py · cli.py                                     ✅
 │   ├── db/ base · models · session · migrations/                           ✅
-│   ├── domain/ enums · reproducibility · untrusted                         ✅  finding (F2)
-│   ├── policies/ audit · redaction                                         ✅  scope_guard, approvals (F1), readonly_fs (F4)
-│   ├── services/                                                           F1+
+│   ├── domain/ enums · reproducibility · untrusted · scope                 ✅  finding (F2)
+│   ├── policies/ audit · redaction · scope_guard                           ✅  readonly_fs (F4)
+│   ├── services/ projects · scope                                          ✅  más servicios en F2+
 │   ├── importers/ semgrep · trivy · zap · sarif                            F2
 │   ├── dedup/                                                              F2
 │   ├── llm/ base · registry · cost · cache · providers/ · prompts/         F3
@@ -280,7 +318,7 @@ trabajo y presentar un resumen con lo implementado, las limitaciones y los sigui
 | Fase | Contenido | Tests de seguridad que añade | Estado |
 |---|---|---|---|
 | **0. Base** | Proyecto, configuración, BD y migraciones, auditoría, redacción básica, contenido no confiable, manifiesto de reproducibilidad, interfaz de 5 secciones, CLI, Makefile | Integridad de auditoría (7 escenarios de manipulación), secretos fuera del log, permisos de ficheros, política estática sin ejecución ni red, Streamlit solo local, delimitación de contenido no confiable | ✅ |
-| **1. Proyectos y alcance** | Proyectos, entornos, `ScopeGuard`, solicitudes y aprobaciones | Denegación por defecto, IP privada o pública, rebinding DNS, aprobación solo humana | ⏳ |
+| **1. Proyectos y alcance** | Proyectos, entornos, `ScopeGuard`, solicitudes y aprobaciones | Denegación por defecto, IP privada o pública, rebinding DNS, URL engañosas, symlinks, aprobación solo humana | ✅ |
 | **2. Importación y hallazgos** | Importadores, `Finding` con origen, huellas, dedup determinista, datos sintéticos, informes | Ficheros maliciosos o enormes, JSON/XML hostil (XXE), contenido no confiable conservado como dato | ⏳ |
 | **3. Pasarela de modelos** | Proveedores, registro, alta de modelos en la interfaz, redacción completa, coste, caché, proveedor simulado | Ningún secreto sale (proveedor espía), claves solo por entorno, sin tool calling | ⏳ |
 | **4. Pipeline de IA** | Tareas, prompts versionados, enriquecimientos, atribución, revisión humana, análisis de código en solo lectura | Inyección de prompt en hallazgos y código, traversal y symlinks, la IA no puede cambiar el origen ni el alcance | ⏳ |
@@ -299,3 +337,26 @@ trabajo y presentar un resumen con lo implementado, las limitaciones y los sigui
   reescritura completa con la clave robada no se detecta. La redacción de secretos es
   todavía por patrones (F3 añade entropía). La verificación carga los hashes en memoria
   (suficiente para cientos de miles de entradas).
+
+### 9.2 Registro de la fase 1
+
+- **Implementado:** proyectos y entornos; solicitudes de ampliación con aprobación
+  humana y declaraciones; revocación; `ScopeGuard` para URL y rutas; trigger SQLite que
+  impide crear alcance sin solicitud aprobada; sección *Proyectos y alcance* (alcance,
+  solicitudes, entornos, comprobar destino y actividad); avisos de solicitudes pendientes
+  en el Dashboard; rediseño visual de toda la interfaz.
+- **Tests:** 103 en total (63 nuevos). Los de seguridad cubren la denegación por defecto,
+  el aislamiento entre proyectos, la política de IP (pública, metadatos, mixtas y
+  mapeadas), el rebinding DNS, las URL engañosas, los límites de prefijo, la revocación,
+  el escaneo activo explícito, el traversal y los symlinks, la aprobación solo humana, las
+  declaraciones obligatorias, el trigger de BD, la auditoría de cada decisión, el escape
+  de HTML en la interfaz y el uso restringido de `socket`. Un test de interfaz recorre el
+  flujo real de aprobación: sin declaraciones falla y con ellas crea el alcance.
+- **Limitaciones:**
+  - Es una aplicación de un solo usuario: quien solicita puede aprobar. No hay separación
+    de funciones; la garantía es que la aprobación es un acto humano explícito, declarado
+    y auditado.
+  - La protección frente a rebinding depende de que el ejecutor de F6 use `pinned_ips`.
+  - Se confía en el resolver DNS del sistema.
+  - Un destino `authorized` con IP pública depende de la veracidad de la declaración
+    "no es producción".
