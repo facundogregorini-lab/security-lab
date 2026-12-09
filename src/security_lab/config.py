@@ -50,6 +50,11 @@ class Settings(BaseModel):
         return self.home / "audit_anchors.jsonl"
 
     @property
+    def secrets_env_path(self) -> Path:
+        """Fichero opcional ``NOMBRE=valor`` con claves de API (permisos 0600)."""
+        return self.home / "secrets.env"
+
+    @property
     def db_url(self) -> str:
         return f"sqlite:///{self.db_path}"
 

@@ -3,16 +3,9 @@ from __future__ import annotations
 import streamlit as st
 
 from security_lab.context import AppContext
-from security_lab.domain.enums import ProviderKind, ProviderTrust
 from security_lab.policies.audit import Checkpoint
-from views import ui
+from views import models_tab, ui
 from views.common import current_user, get_context
-
-TRUST_TEXT = {
-    ProviderTrust.LOCAL: "En esta máquina",
-    ProviderTrust.PRIVATE: "Servidor propio",
-    ProviderTrust.EXTERNAL: "Tercero",
-}
 
 
 def render() -> None:
@@ -25,28 +18,7 @@ def render() -> None:
     tab_models, tab_config, tab_audit = st.tabs(["Modelos", "Configuración", "Auditoría"])
 
     with tab_models:
-        ui.coming_soon(3, "Alta y prueba de modelos desde la interfaz, sin tocar el código.")
-        st.write("")
-        c1, c2 = st.columns(2)
-        with c1, ui.card("kinds"):
-            st.html(
-                '<div class="sl-card-title">Tipos de proveedor</div>'
-                f'<div style="margin-top:.5rem">'
-                f"{' '.join(ui.badge(k.value, 'indigo') for k in ProviderKind)}</div>"
-            )
-        with c2, ui.card("trust"):
-            st.html(
-                '<div class="sl-card-title">Dónde se procesan los datos</div>'
-                '<div style="margin-top:.5rem">'
-                + " ".join(
-                    ui.badge(f"{t.value} · {TRUST_TEXT[t]}", "neutral") for t in ProviderTrust
-                )
-                + "</div>"
-            )
-        st.caption(
-            "Las claves de API se leen solo de variables de entorno; nunca se guardan en "
-            "la base de datos ni en el registro de auditoría."
-        )
+        models_tab.render(ctx)
 
     with tab_config, ui.card("paths"):
         s = ctx.settings
@@ -59,6 +31,7 @@ def render() -> None:
                     ("Base de datos", s.db_path),
                     ("Clave de auditoría (permisos 0600)", s.audit_key_path),
                     ("Anclas de auditoría", s.audit_anchor_path),
+                    ("Claves de API opcionales (permisos 0600)", s.secrets_env_path),
                 ]
             )
         )

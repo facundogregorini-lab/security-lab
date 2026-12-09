@@ -128,16 +128,19 @@ Un **modelo** se configura desde la interfaz (sección *Modelos y configuración
 guarda en la base de datos. Ningún nombre de modelo está escrito en el código del pipeline.
 
 ```
-ModelConfig
-  name               etiqueta visible
-  provider_kind      ollama | openai_compatible | openai | anthropic     (cómo hablarle)
-  base_url           opcional; necesario para openai_compatible y Ollama remoto
-  trust              local | private | external                         (dónde van los datos)
-  weights            open | closed
-  model_name         identificador en el proveedor
-  api_key_env        NOMBRE de la variable de entorno con la clave (nunca la clave)
-  default_params     temperature, top_p, max_output_tokens, seed…
-  price_in/out       USD por millón de tokens (0 en local)
+ModelConfig (tabla model_configs)
+  name                 etiqueta visible (única)
+  provider_kind        ollama | openai_compatible | openai | anthropic     (cómo hablarle)
+  base_url             validada según el nivel de confianza (ver 4.3)
+  trust                local | private | external                         (dónde van los datos)
+  weights              open | closed (closed forzado en OpenAI y Anthropic)
+  model_name           identificador en el proveedor
+  api_key_env          NOMBRE de la variable de entorno con la clave (nunca la clave)
+  params               temperature, top_p, max_output_tokens, seed, effort, timeout_s,
+                       structured_output (json_schema | json_object | prompt)
+  price_in/out         USD por millón de tokens (0 en local)
+  allow_source_code    por defecto: sí en local/private, no en external
+  enabled              un modelo desactivado no puede llamarse
 ```
 
 | Caso | `provider_kind` | `trust` típico |
@@ -149,9 +152,21 @@ ModelConfig
 | OpenAI | `openai` | `external` |
 | Anthropic | `anthropic` | `external` |
 
-El pipeline solo conoce la interfaz `LLMProvider.complete_structured(task, input, schema)`.
-Un registro (`llm/registry.py`) construye el proveedor a partir de `ModelConfig`. Cambiar de
-modelo es elegir otro en un desplegable.
+El pipeline solo conoce `LLMGateway.complete_structured(config, task, prompt, instructions,
+schema, parts)`. Un registro (`llm/registry.py`) construye el proveedor a partir de
+`ModelConfig`. Cambiar de modelo es elegir otro en un desplegable.
+
+Particularidades por proveedor (fase 3):
+
+- **Ollama**: `/api/chat`, `format` con el esquema JSON, opciones `temperature`, `top_p`,
+  `seed`, `num_predict`.
+- **Compatible con OpenAI**: `/chat/completions`, `response_format` (esquema o solo JSON),
+  `max_tokens`. **OpenAI** usa el mismo adaptador con `max_completion_tokens`.
+- **Anthropic**: `/v1/messages` por HTTP directo, versión de API `2026-10-21`, salida con
+  `output_config.format` (esquema JSON) y `output_config.effort`. Esa versión rechaza
+  `temperature` y `top_p`: no se envían y la llamada los registra como no aplicados. Se usa
+  HTTP directo en lugar del SDK para que todo el tráfico pase por el único cliente auditado.
+- Una respuesta `refusal` o con llamadas a herramientas se descarta y queda registrada.
 
 ### 4.2 Recursos de cómputo
 
@@ -162,12 +177,41 @@ de un servidor de inferencia propio, con el mismo pipeline y las mismas métrica
 
 ### 4.3 Políticas por nivel de confianza
 
-- La redacción de secretos es obligatoria en todos los niveles.
-- `external`: además, opción por proyecto "no enviar código fuente, solo metadatos" y un
-  aviso con el coste estimado antes de lanzar una ejecución.
-- La URL del proveedor se registra solo como host (sin credenciales ni parámetros).
-- Los modelos no tienen herramientas (*tool calling*) habilitadas: no pueden pedir
-  navegar, leer ficheros ni ejecutar nada.
+- La ocultación de secretos es obligatoria en todos los niveles, también en local
+  (`policies/redaction.py`, clase `Redactor`):
+  - patrones de formatos conocidos (claves de OpenAI/Anthropic, GitHub, GitLab, AWS,
+    Google, Stripe, Slack, Hugging Face, npm, JWT, claves privadas, `Bearer`, credenciales
+    en URL y cadenas de conexión);
+  - asignaciones literales a nombres sensibles (`password = "…"`, `"apiKey": "…"`,
+    `API_TOKEN=…` en ficheros `.env`); las referencias en código (`request.form['password']`)
+    no se tocan;
+  - heurística de entropía para cadenas aleatorias de 24 caracteres o más (se excluyen
+    hexadecimales puros e identificadores con palabras largas). Detecta ~88 % de las
+    cadenas aleatorias de 24 caracteres y ~98 % de las de 40.
+  Cada secreto se sustituye por un marcador estable (`[[SECRETO_n]]`) para que el modelo
+  sepa que hay una credencial en ese punto. El mapa marcador→valor solo existe en memoria
+  durante la llamada. Si tras ocultar aún se detecta un secreto, la llamada no se envía.
+- Código fuente: solo se envía a modelos con `allow_source_code`, que por defecto está
+  activado en `local` y `private` y desactivado en `external`.
+- URL base: sin credenciales, consulta ni fragmento. `local` exige loopback; `external`
+  exige https; `private` admite http solo hacia IP privadas o de loopback. Nunca rangos
+  prohibidos (metadatos cloud, link-local…). OpenAI y Anthropic son siempre `external`.
+- Claves: solo el nombre de la variable se guarda; el valor se lee del entorno o de
+  `~/.security-lab/secrets.env` (permisos 0600 obligatorios) en el momento de la llamada y
+  solo viaja en la cabecera de autenticación. Un test estático limita la lectura de
+  variables de entorno a `config.py` y `llm/credentials.py`.
+- Red: `llm/http.py` es el único módulo que abre conexiones (test estático). Sin
+  redirecciones, sin proxies ni `.netrc` del entorno, TLS verificado, respuesta máxima de
+  4 MB y errores resumidos sin devolver el cuerpo.
+- Sin herramientas: ningún cuerpo de petición puede contener `tools`, `tool_choice`,
+  `functions` ni `mcp_servers` (comprobación en ejecución y test estático), y una respuesta
+  con llamadas a herramientas se descarta.
+- Salida: solo se acepta JSON que valide contra el esquema pydantic de la tarea, que debe
+  prohibir campos extra. Nada de lo que devuelve el modelo se ejecuta.
+- Registro: cada llamada crea una fila inmutable en `llm_calls` (trigger de solo anexado)
+  y una entrada de auditoría con metadatos (modelo, tarea, prompt, tokens, coste, latencia,
+  secretos ocultados, error), nunca con el contenido enviado.
+- Pendiente (F5): aviso con el coste estimado antes de lanzar una ejecución completa.
 
 ## 5. Reproducibilidad
 
@@ -339,7 +383,7 @@ security-lab/
 ├── docs/ARQUITECTURA.md                                                    ✅
 ├── app/
 │   ├── main.py                       navegación de 5 secciones             ✅
-│   ├── views/ ui · dashboard · projects · experiments · findings · models_config ✅
+│   ├── views/ ui · dashboard · projects · experiments · findings · models_config · models_tab ✅
 │   └── static/logo.svg                                                     ✅
 ├── src/security_lab/
 │   ├── config.py · context.py · cli.py                                     ✅
@@ -349,14 +393,16 @@ security-lab/
 │   ├── services/ projects · scope · findings                               ✅
 │   ├── importers/ base · registry · semgrep · sarif · trivy · zap          ✅
 │   ├── synthetic.py                generador de datos de evaluación        ✅
-│   ├── llm/ base · registry · cost · cache · providers/ · prompts/         F3
+│   ├── llm/ core · http · credentials · endpoints · registry · gateway     ✅
+│   │   └── providers/ base · ollama · openai_compat · anthropic · fake     ✅
+│   ├── services/ models                                                    ✅
 │   ├── pipeline/                                                           F4
 │   ├── experiments/                                                        F5
 │   └── lab/                                                                F6
 ├── docker/lab/compose.yaml                                                 F6
 ├── data/ fixtures/ ✅ · synthetic/ (generado, no versionado) ✅ · ground_truth/ F5
 ├── scripts/generate_synthetic.py                                          ✅
-└── tests/ unit/ · integration/ · security/                                 ✅
+└── tests/ unit/ · integration/ · security/ · llm/                          ✅
 ```
 
 ## 9. Plan de desarrollo
@@ -370,7 +416,7 @@ trabajo y presentar un resumen con lo implementado, las limitaciones y los sigui
 | **0. Base** | Proyecto, configuración, BD y migraciones, auditoría, redacción básica, contenido no confiable, manifiesto de reproducibilidad, interfaz de 5 secciones, CLI, Makefile | Integridad de auditoría (7 escenarios de manipulación), secretos fuera del log, permisos de ficheros, política estática sin ejecución ni red, Streamlit solo local, delimitación de contenido no confiable | ✅ |
 | **1. Proyectos y alcance** | Proyectos, entornos, `ScopeGuard`, solicitudes y aprobaciones | Denegación por defecto, IP privada o pública, rebinding DNS, URL engañosas, symlinks, aprobación solo humana | ✅ |
 | **2. Importación y hallazgos** | Importadores, `Finding` con origen, huellas, dedup determinista, datos sintéticos, informes | Ficheros enormes o profundos, XXE y billion laughs, secretos nunca almacenados, origen inmutable en BD, inyección como dato inerte, inyección de fórmulas CSV, escape Markdown/HTML | ✅ |
-| **3. Pasarela de modelos** | Proveedores, registro, alta de modelos en la interfaz, redacción completa, coste, caché, proveedor simulado | Ningún secreto sale (proveedor espía), claves solo por entorno, sin tool calling | ⏳ |
+| **3. Pasarela de modelos** | Proveedores, registro, alta de modelos en la interfaz, redacción completa, coste, caché, proveedor simulado | Ningún secreto sale (proveedor espía), claves solo por entorno, sin tool calling | ✅ |
 | **4. Pipeline de IA** | Tareas, prompts versionados, enriquecimientos, atribución, revisión humana, análisis de código en solo lectura | Inyección de prompt en hallazgos y código, traversal y symlinks, la IA no puede cambiar el origen ni el alcance | ⏳ |
 | **5. Experimentos y métricas** | Tres modalidades, datasets congelados, verdad de referencia, repetición, comparación y exportación | Repetición con la misma clave, aislamiento entre ejecuciones | ⏳ |
 | **6. Laboratorio Docker** | Compose con Juice Shop, ZAP, Semgrep y Trivy en red interna, acciones cerradas | Red interna sin salida, argv fijo, destinos validados por `ScopeGuard` | ⏳ |
@@ -432,3 +478,36 @@ trabajo y presentar un resumen con lo implementado, las limitaciones y los sigui
   - La redacción de secretos sigue siendo por patrones.
   - No se puede borrar una importación (se añadirá con auditoría si hace falta).
   - Los informes de varios GB no se procesan en streaming.
+
+### 9.4 Registro de la fase 3
+
+- **Implementado:**
+  - Pasarela de modelos (`llm/gateway.py`): políticas, ocultación de secretos, bloques no
+    confiables, consulta sin herramientas, validación por esquema con reintentos, coste,
+    caché por hash de la petición y registro.
+  - Proveedores Ollama, compatible con OpenAI (servidores propios y proveedores de modelos
+    abiertos), OpenAI y Anthropic, más un proveedor simulado para tests.
+  - Cliente HTTP único y restringido; validación de URL base por nivel de confianza;
+    claves solo por nombre de variable.
+  - Ocultación de secretos ampliada: más formatos, asignaciones sensibles, entropía y
+    marcadores estables.
+  - Migración 0004: `model_configs`, `llm_calls` (solo anexado) y `llm_cache`.
+  - Pestaña *Modelos*: plantillas, alta, edición, activación, prueba de conexión, estado
+    de la clave, uso y coste acumulado, y tabla de llamadas recientes. Todo auditado.
+- **Tests:** 198 en total (62 nuevos). Con un transporte HTTP espía se comprueba que
+  ningún secreto del código sale de la máquina, que la clave solo viaja en la cabecera,
+  que no se guarda en la base de datos ni en las anclas, que ningún proveedor ofrece
+  herramientas, que se rechazan redirecciones, respuestas enormes y llamadas a
+  herramientas, que la inyección de prompt queda dentro de su bloque, y la política de
+  URL base. Además: forma exacta de cada petición, coste, caché, reintentos y registro
+  inmutable, y un test de interfaz de la pestaña.
+- **Limitaciones:**
+  - La ocultación sigue siendo heurística: un secreto de formato desconocido y baja
+    entropía puede pasar, y algunas cadenas inocuas se ocultan.
+  - Sin `trust_env`, no se usan proxies corporativos; si hicieran falta, habría que
+    añadirlos de forma explícita.
+  - El host de un proveedor externo no se resuelve para comprobar que no apunta a una IP
+    interna (lo configura la propia persona usuaria).
+  - No se ha probado contra las APIs reales desde este entorno (sin claves ni red): las
+    peticiones se validan con transportes simulados que reproducen los formatos documentados.
+  - Sin *streaming*: las respuestas largas dependen del tiempo máximo configurado.

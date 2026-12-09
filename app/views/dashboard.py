@@ -34,7 +34,7 @@ PHASES = [
     "Laboratorio Docker (Juice Shop)",
     "Endurecimiento y documentación",
 ]
-DONE_PHASES = 3  # fases completadas
+DONE_PHASES = 4  # fases completadas
 
 
 def render() -> None:

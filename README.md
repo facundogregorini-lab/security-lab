@@ -7,9 +7,11 @@ Herramienta **local** con dos objetivos:
    en tareas de seguridad (detección, clasificación, deduplicación, priorización
    y remediación), con resultados reproducibles.
 
-> Estado: **fases 0, 1 y 2 completadas**: base del proyecto, registro de auditoría,
+> Estado: **fases 0 a 3 completadas**: base del proyecto, registro de auditoría,
 > interfaz con 5 secciones, proyectos y alcance autorizado con aprobación humana,
-> importación y deduplicación de resultados de Semgrep, Trivy y OWASP ZAP. Ver [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md)
+> importación y deduplicación de resultados de Semgrep, Trivy y OWASP ZAP, y pasarela de
+> modelos de IA (Ollama, servidores compatibles con OpenAI, OpenAI y Anthropic) con
+> ocultación de secretos, coste y caché. Ver [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md)
 > para la arquitectura y el plan completo.
 
 ## Requisitos (macOS)
@@ -21,7 +23,7 @@ Herramienta **local** con dos objetivos:
 | `uv` | Python y dependencias (instala Python 3.12 automáticamente) | `brew install uv` |
 | `make` y `git` | comandos del proyecto | `xcode-select --install` |
 | Docker Desktop *(a partir de la fase 6)* | laboratorio aislado con OWASP Juice Shop | `brew install --cask docker` |
-| Ollama *(opcional, fase 3)* | modelos locales pequeños | `brew install ollama` |
+| Ollama *(opcional)* | modelos locales pequeños | `brew install ollama` |
 
 Con 16 GB de RAM, los modelos locales razonables son de hasta ~8B parámetros
 cuantizados. Los modelos grandes se usarán a través de proveedores remotos o de
@@ -62,7 +64,8 @@ La interfaz solo escucha en `127.0.0.1`: no es accesible desde otros equipos.
 3. **Experimentos**: modalidades, ejecuciones y comparación de modelos *(fase 5)*.
 4. **Hallazgos e informes**: importación de Semgrep (JSON/SARIF), Trivy (JSON) y OWASP ZAP
    (JSON/XML); filtros, detalle, duplicados, informes y exportación (Markdown, CSV, JSON).
-5. **Modelos y configuración**: proveedores de IA *(fase 3)*, configuración y auditoría.
+5. **Modelos y configuración**: alta, prueba y activación de modelos, consumo y coste,
+   configuración y auditoría.
 
 ## Alcance autorizado
 
@@ -94,6 +97,47 @@ zap-baseline.py -t http://127.0.0.1:3000 -J zap.json
 Para probar sin herramientas, usa **Cargar datos sintéticos**: son informes de ejemplo al
 estilo de OWASP Juice Shop, con resultados etiquetados. Para regenerarlos en
 `data/synthetic/`, ejecuta `make synthetic`.
+
+## Modelos de IA
+
+En *Modelos y configuración → Modelos* se añaden modelos sin tocar el código, a partir de
+una plantilla:
+
+| Plantilla | Dónde se procesan los datos | Clave |
+|---|---|---|
+| Ollama en este Mac (`http://127.0.0.1:11434`) | en esta máquina | no |
+| Servidor o proveedor compatible con OpenAI (vLLM, LM Studio, llama.cpp, servidor propio, proveedores remotos de modelos abiertos) | servidor propio o tercero | opcional |
+| OpenAI | tercero | sí |
+| Anthropic | tercero | sí |
+
+Con 16 GB de RAM, en local son viables modelos de 7–8 B cuantizados, por ejemplo:
+
+```bash
+ollama pull qwen2.5-coder:7b
+```
+
+Los modelos mayores, abiertos o cerrados, se usan a través de un servidor propio o de un
+proveedor remoto, con las mismas métricas.
+
+**Claves.** La aplicación guarda solo el *nombre* de la variable (p. ej. `ANTHROPIC_API_KEY`),
+nunca su valor. El valor se lee en el momento de cada llamada, del entorno o del fichero
+`~/.security-lab/secrets.env` (una línea `NOMBRE=valor` por clave). Ese fichero debe tener
+permisos 600; si no, se rechaza:
+
+```bash
+chmod 600 ~/.security-lab/secrets.env
+```
+
+**Qué se envía.** Antes de cada llamada, también a modelos locales, se ocultan los secretos
+del contenido (claves conocidas, contraseñas asignadas en el código, cadenas aleatorias
+largas) y se sustituyen por marcadores `[[SECRETO_n]]`. Por defecto, solo los modelos locales
+y propios pueden recibir código fuente; para un proveedor externo hay que activarlo
+expresamente en su ficha. Los modelos no tienen herramientas y su respuesta solo se acepta
+como JSON que cumpla el esquema de la tarea.
+
+**Coste.** Introduce el precio por millón de tokens de entrada y de salida de cada modelo
+(0 en local). Cada llamada registra tokens, tiempo y coste; las respuestas repetidas salen de
+la caché sin coste.
 
 ## Registro de auditoría
 

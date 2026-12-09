@@ -16,11 +16,16 @@ pytestmark = pytest.mark.security
 CODE_DIRS = [REPO_ROOT / "src", REPO_ROOT / "app"]
 
 # Módulo (ruta relativa al repo) -> imports peligrosos permitidos, con su justificación.
-# Fase 3 añadirá los proveedores de IA (red); fase 6 el ejecutor de laboratorio (subprocess).
+# Fase 6 añadirá el ejecutor de laboratorio (subprocess).
 ALLOWED_DANGEROUS_IMPORTS: dict[str, set[str]] = {
     # Solo resolución DNS para validar destinos (getaddrinfo); no abre conexiones.
     "src/security_lab/policies/scope_guard.py": {"socket"},
+    # Único cliente HTTP: sin redirecciones, sin proxies del entorno, respuestas acotadas.
+    "src/security_lab/llm/http.py": {"httpx"},
 }
+
+# Únicos módulos que pueden leer variables de entorno.
+ENV_READERS = {"src/security_lab/config.py", "src/security_lab/llm/credentials.py"}
 
 # Únicos ficheros que pueden aprobar ampliaciones de alcance: acciones explícitas de una
 # persona en la interfaz. El pipeline, los proveedores de IA y el laboratorio nunca.
@@ -137,3 +142,44 @@ def test_scope_approval_only_from_human_ui() -> None:
                 callers.add(str(path.relative_to(REPO_ROOT)))
     callers.discard("src/security_lab/services/scope.py")  # definición
     assert callers <= APPROVAL_CALLERS, callers - APPROVAL_CALLERS
+
+
+def test_environment_read_only_in_config_and_credentials() -> None:
+    readers = set()
+    for path in _python_files():
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            is_environ = isinstance(node, ast.Attribute) and node.attr in {"environ", "getenv"}
+            is_import = (
+                isinstance(node, ast.ImportFrom)
+                and node.module == "os"
+                and any(a.name in {"environ", "getenv"} for a in node.names)
+            )
+            if is_environ or is_import:
+                readers.add(str(path.relative_to(REPO_ROOT)))
+    assert readers <= ENV_READERS, readers - ENV_READERS
+
+
+def test_http_client_hardening() -> None:
+    source = (REPO_ROOT / "src/security_lab/llm/http.py").read_text()
+    assert "follow_redirects=False" in source
+    assert "trust_env=False" in source
+    assert "verify=True" in source
+    assert "MAX_RESPONSE_BYTES" in source
+
+
+def test_no_tool_definitions_in_providers() -> None:
+    """Ningún proveedor construye campos de herramientas en el cuerpo de la petición."""
+    forbidden = {"tools", "tool_choice", "functions", "function_call", "mcp_servers"}
+    for path in (REPO_ROOT / "src/security_lab/llm/providers").glob("*.py"):
+        if path.name == "base.py":
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Dict):
+                keys = {k.value for k in node.keys if isinstance(k, ast.Constant)}
+                assert not keys & forbidden, f"{path.name}: {keys & forbidden}"
+            if isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Constant):
+                assert node.slice.value not in forbidden or not isinstance(node.ctx, ast.Store), (
+                    f"{path.name}: asigna {node.slice.value}"
+                )

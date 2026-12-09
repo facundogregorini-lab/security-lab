@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import JSON, Boolean, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Boolean, Float, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from security_lab.db.base import Base
@@ -154,4 +154,68 @@ class Finding(Base):
     fingerprint: Mapped[str] = mapped_column(String(32))
     dedup_key: Mapped[str] = mapped_column(String(32), index=True)
     occurrences: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[str] = mapped_column(String(40))
+
+
+# --------------------------------------------------------------------------- fase 3
+class ModelConfig(Base):
+    __tablename__ = "model_configs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(80), unique=True)
+    provider_kind: Mapped[str] = mapped_column(String(30))
+    base_url: Mapped[str] = mapped_column(String(300))
+    trust: Mapped[str] = mapped_column(String(20))
+    weights: Mapped[str] = mapped_column(String(20))
+    model_name: Mapped[str] = mapped_column(String(200))
+    api_key_env: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    params: Mapped[dict[str, Any]] = mapped_column(JSON)
+    price_in_per_mtok: Mapped[float] = mapped_column(Float)
+    price_out_per_mtok: Mapped[float] = mapped_column(Float)
+    allow_source_code: Mapped[bool] = mapped_column(Boolean)
+    enabled: Mapped[bool] = mapped_column(Boolean)
+    notes: Mapped[str] = mapped_column(Text, default="")
+    created_by: Mapped[str] = mapped_column(String(100))
+    created_at: Mapped[str] = mapped_column(String(40))
+    updated_at: Mapped[str] = mapped_column(String(40))
+
+
+class LLMCall(Base):
+    __tablename__ = "llm_calls"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    model_config_id: Mapped[int] = mapped_column(ForeignKey("model_configs.id"), index=True)
+    actor: Mapped[str] = mapped_column(String(100))
+    task: Mapped[str] = mapped_column(String(60))
+    prompt_id: Mapped[str] = mapped_column(String(60))
+    prompt_version: Mapped[str] = mapped_column(String(30))
+    prompt_sha256: Mapped[str] = mapped_column(String(64))
+    request_sha256: Mapped[str] = mapped_column(String(64), index=True)
+    provider_kind: Mapped[str] = mapped_column(String(30))
+    trust: Mapped[str] = mapped_column(String(20))
+    model_name: Mapped[str] = mapped_column(String(200))
+    model_reported: Mapped[str] = mapped_column(String(200))
+    params_applied: Mapped[dict[str, Any]] = mapped_column(JSON)
+    cache_hit: Mapped[bool] = mapped_column(Boolean)
+    attempts: Mapped[int] = mapped_column(Integer)
+    tokens_in: Mapped[int] = mapped_column(Integer)
+    tokens_out: Mapped[int] = mapped_column(Integer)
+    latency_ms: Mapped[int] = mapped_column(Integer)
+    cost_usd: Mapped[float] = mapped_column(Float)
+    secrets_redacted: Mapped[int] = mapped_column(Integer)
+    valid: Mapped[bool] = mapped_column(Boolean)
+    error: Mapped[str] = mapped_column(Text)
+    response_text: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[str] = mapped_column(String(40))
+
+
+class LLMCache(Base):
+    __tablename__ = "llm_cache"
+
+    request_sha256: Mapped[str] = mapped_column(String(64), primary_key=True)
+    model_config_id: Mapped[int] = mapped_column(ForeignKey("model_configs.id"))
+    response_text: Mapped[str] = mapped_column(Text)
+    model_reported: Mapped[str] = mapped_column(String(200))
+    tokens_in: Mapped[int] = mapped_column(Integer)
+    tokens_out: Mapped[int] = mapped_column(Integer)
     created_at: Mapped[str] = mapped_column(String(40))

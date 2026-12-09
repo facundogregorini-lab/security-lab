@@ -136,3 +136,43 @@ def test_findings_section_flow(env_home: Path) -> None:
     assert not at.exception, at.exception
     assert ctx.audit.recent(action_prefix="findings.export")
     assert "Duplicados" in [t.label for t in at.tabs]
+
+
+def test_models_section_flow(env_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from security_lab.context import build_context
+    from security_lab.domain.enums import ProviderKind
+    from security_lab.services.models import ModelInput
+
+    monkeypatch.delenv("MISSING_TEST_KEY", raising=False)
+    ctx = build_context()
+    ctx.models.create(
+        "ana",
+        ModelInput(
+            name="Claude <i>x</i>",
+            provider_kind=ProviderKind.ANTHROPIC,
+            model_name="claude-test",
+            api_key_env="MISSING_TEST_KEY",
+            price_in_per_mtok=4,
+            price_out_per_mtok=20,
+        ),
+    )
+    at = AppTest.from_string(_view_script("models_config"), default_timeout=30)
+    at.run()
+    assert not at.exception, at.exception
+    html = _html(at)
+    assert "MISSING_TEST_KEY" in html and "sin valor" in html
+    assert "<i>x</i>" not in html  # nombres escapados
+
+    # Alta de un modelo local desde la plantilla por defecto (Ollama).
+    form_inputs = [t for t in at.text_input if t.label == "Nombre"]
+    form_inputs[-1].input("Ollama qwen")
+    next(b for b in at.button if b.label == "Añadir modelo").click().run()
+    assert not at.exception, at.exception
+    names = [m.name for m in ctx.models.list()]
+    assert "Ollama qwen" in names
+    assert ctx.audit.recent(limit=1, action_prefix="model.")[0].action == "model.create"
+
+    # Probar un modelo sin clave no abre la red y muestra el error.
+    next(b for b in at.button if b.label == "Probar").click().run()
+    assert not at.exception, at.exception
+    assert any("MISSING_TEST_KEY" in e.value for e in at.error)

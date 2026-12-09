@@ -9,9 +9,14 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from security_lab.config import Settings, get_settings
 from security_lab.db.session import get_engine, make_session_factory, run_migrations
+from security_lab.llm.credentials import KeySource
+from security_lab.llm.gateway import LLMGateway
+from security_lab.llm.http import HttpClient
+from security_lab.llm.registry import ProviderFactory, build_provider
 from security_lab.policies.audit import AuditLog
 from security_lab.policies.scope_guard import Resolver, ScopeGuard, system_resolver
 from security_lab.services.findings import FindingService
+from security_lab.services.models import ModelService
 from security_lab.services.projects import ProjectService
 from security_lab.services.scope import ScopeService
 
@@ -26,10 +31,16 @@ class AppContext:
     scope: ScopeService
     guard: ScopeGuard
     findings: FindingService
+    gateway: LLMGateway
+    models: ModelService
 
 
 def build_context(
-    settings: Settings | None = None, resolver: Resolver = system_resolver
+    settings: Settings | None = None,
+    resolver: Resolver = system_resolver,
+    *,
+    http: HttpClient | None = None,
+    provider_factory: ProviderFactory = build_provider,
 ) -> AppContext:
     settings = settings or get_settings()
     engine = get_engine(settings.db_url)
@@ -43,6 +54,8 @@ def build_context(
         anchor_path=settings.audit_anchor_path,
         max_details_chars=settings.audit.max_details_chars,
     )
+    keys = KeySource(settings.secrets_env_path)
+    gateway = LLMGateway(sessions, audit, http or HttpClient(), keys, provider_factory)
     return AppContext(
         settings=settings,
         engine=engine,
@@ -52,4 +65,6 @@ def build_context(
         scope=ScopeService(sessions, audit),
         guard=ScopeGuard(sessions, audit, resolver),
         findings=FindingService(sessions, audit),
+        gateway=gateway,
+        models=ModelService(sessions, audit, gateway, keys),
     )
