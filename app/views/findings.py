@@ -19,7 +19,7 @@ from security_lab.services.findings import (
 )
 from security_lab.services.projects import ProjectView
 from security_lab.synthetic import generate
-from views import ui
+from views import ai_review, ui
 from views.common import current_user, get_context
 
 KIND_LABEL = {
@@ -69,16 +69,20 @@ def render() -> None:
         ui.stat("Importaciones", len(scans), "informes")
     st.write("")
 
-    tabs = st.tabs(["Hallazgos", "Duplicados", "Importar", "Informes", "Historial"])
+    pending = ctx.ai.count_open(project.id)
+    ai_label = f"Análisis con IA ({pending})" if pending else "Análisis con IA"
+    tabs = st.tabs(["Hallazgos", "Duplicados", ai_label, "Importar", "Informes", "Historial"])
     with tabs[0]:
         _findings_tab(ctx, project.id)
     with tabs[1]:
         _groups_tab(ctx, project.id)
     with tabs[2]:
-        _import_tab(ctx, project)
+        ai_review.render(ctx, project)
     with tabs[3]:
-        _reports_tab(ctx, project)
+        _import_tab(ctx, project)
     with tabs[4]:
+        _reports_tab(ctx, project)
+    with tabs[5]:
         _history_tab(scans)
 
 
@@ -197,7 +201,7 @@ def _groups_tab(ctx: AppContext, project_id: int) -> None:
     groups = [g for g in ctx.findings.groups(FindingFilter(project_id=project_id)) if g.size > 1]
     st.caption(
         "Agrupación determinista: mismo problema (CVE, CWE o regla) en la misma ubicación. "
-        "La IA propondrá agrupaciones semánticas en la fase 4, sin aplicarlas sola."
+        "La IA puede proponer agrupaciones (pestaña Análisis con IA), sin aplicarlas sola."
     )
     if not groups:
         st.info("No se encontraron duplicados.", icon=":material/check_circle:")

@@ -7,11 +7,13 @@ Herramienta **local** con dos objetivos:
    en tareas de seguridad (detección, clasificación, deduplicación, priorización
    y remediación), con resultados reproducibles.
 
-> Estado: **fases 0 a 3 completadas**: base del proyecto, registro de auditoría,
+> Estado: **fases 0 a 4 completadas**: base del proyecto, registro de auditoría,
 > interfaz con 5 secciones, proyectos y alcance autorizado con aprobación humana,
 > importación y deduplicación de resultados de Semgrep, Trivy y OWASP ZAP, y pasarela de
 > modelos de IA (Ollama, servidores compatibles con OpenAI, OpenAI y Anthropic) con
-> ocultación de secretos, coste y caché. Ver [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md)
+> ocultación de secretos, coste y caché, y análisis con IA (clasificación de hallazgos y
+> revisión de código en solo lectura) cuyos resultados son sugerencias que revisa una
+> persona. Ver [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md)
 > para la arquitectura y el plan completo.
 
 ## Requisitos (macOS)
@@ -63,7 +65,8 @@ La interfaz solo escucha en `127.0.0.1`: no es accesible desde otros equipos.
    de ampliación con aprobación humana, revocación y comprobación de destinos.
 3. **Experimentos**: modalidades, ejecuciones y comparación de modelos *(fase 5)*.
 4. **Hallazgos e informes**: importación de Semgrep (JSON/SARIF), Trivy (JSON) y OWASP ZAP
-   (JSON/XML); filtros, detalle, duplicados, informes y exportación (Markdown, CSV, JSON).
+   (JSON/XML); filtros, detalle, duplicados, análisis con IA, informes y exportación
+   (Markdown, CSV, JSON).
 5. **Modelos y configuración**: alta, prueba y activación de modelos, consumo y coste,
    configuración y auditoría.
 
@@ -138,6 +141,24 @@ como JSON que cumpla el esquema de la tarea.
 **Coste.** Introduce el precio por millón de tokens de entrada y de salida de cada modelo
 (0 en local). Cada llamada registra tokens, tiempo y coste; las respuestas repetidas salen de
 la caché sin coste.
+
+## Análisis con IA
+
+En *Hallazgos e informes → Análisis con IA* eliges un modelo activo y una modalidad:
+
+- **Herramientas + IA**: el modelo clasifica los hallazgos importados (verdadero o falso
+  positivo, severidad, prioridad, CWE, remediación) y, si eliges una ruta de código
+  autorizada, propone hallazgos nuevos.
+- **IA sobre código propio**: el modelo lee el código, sin ver los resultados de las
+  herramientas, y propone hallazgos.
+
+Nada de lo que devuelve el modelo cambia los hallazgos ni el alcance: todo queda como
+**sugerencia** que aceptas o rechazas. Un hallazgo propuesto que ya había detectado una
+herramienta se marca como tal y no cuenta como detección del modelo. El código solo se
+lee de rutas que hayas autorizado para *código estático*, sin seguir enlaces simbólicos.
+
+Para probarlo sin código propio, abre *Código sintético de ejemplo* y pulsa **Generar y
+solicitar autorización**; después aprueba la solicitud en *Proyectos y alcance*.
 
 ## Registro de auditoría
 

@@ -183,3 +183,57 @@ def test_no_tool_definitions_in_providers() -> None:
                 assert node.slice.value not in forbidden or not isinstance(node.ctx, ast.Store), (
                     f"{path.name}: asigna {node.slice.value}"
                 )
+
+
+def test_ai_review_only_from_human_ui() -> None:
+    """Aceptar o rechazar sugerencias de la IA solo se hace desde la interfaz (persona)."""
+    callers = set()
+    for path in _python_files():
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and node.attr == "review":
+                callers.add(str(path.relative_to(REPO_ROOT)))
+    assert callers <= {"app/views/ai_review.py"}, callers
+
+
+def test_pipeline_cannot_touch_scope_or_network() -> None:
+    """El pipeline de IA no puede ampliar el alcance ni hablar directamente con la red."""
+    forbidden = (
+        "security_lab.services.scope",
+        "security_lab.llm.http",
+        "security_lab.llm.providers",
+        "security_lab.llm.registry",
+        "httpx",
+        "subprocess",
+        "socket",
+    )
+    pipeline = REPO_ROOT / "src/security_lab/pipeline"
+    for path in pipeline.rglob("*.py"):
+        text = path.read_text(encoding="utf-8")
+        tree = ast.parse(text)
+        bad = {m for m in _imports(tree) if m.startswith(forbidden)}
+        assert not bad, f"{path.name}: {bad}"
+        assert "ScopeEntry" not in text and "ScopeChangeRequest" not in text, path.name
+
+
+def test_source_reader_never_writes() -> None:
+    text = (REPO_ROOT / "src/security_lab/policies/readonly_fs.py").read_text(encoding="utf-8")
+    for token in (
+        "O_WRONLY",
+        "O_RDWR",
+        "O_CREAT",
+        "O_TRUNC",
+        "O_APPEND",
+        "write_",
+        "unlink",
+        "rmdir",
+        "rename",
+        "chmod",
+        "mkdir",
+        '"w',
+        "'w",
+        '"a',
+        "'a",
+    ):
+        assert token not in text, token
+    assert "O_NOFOLLOW" in text and "followlinks=False" in text

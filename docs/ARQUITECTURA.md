@@ -110,11 +110,15 @@ compararlas:
 
 1. `FindingOrigin` (`tool | ai | human`) se fija al crear el hallazgo y **no cambia nunca**.
 2. Lo que la IA hace sobre un hallazgo de herramienta (clasificación, prioridad,
-   remediación, propuesta de fusión) se guarda como **enriquecimiento** en una tabla aparte,
-   enlazado al hallazgo y a la ejecución. Nunca crea ni reasigna hallazgos.
-3. En `tools_plus_ai`, si un hallazgo propuesto por la IA coincide (por huella o por
-   fusión confirmada) con uno ya detectado por una herramienta, se marca
-   `duplicate_of_tool` y **no cuenta** como detección del modelo.
+   remediación, propuesta de fusión) se guarda como **sugerencia** (`ai_suggestions`),
+   enlazada al hallazgo, a la ejecución y a la llamada al modelo. Nunca crea ni reasigna
+   hallazgos; aceptar una clasificación solo registra la decisión humana.
+3. Un hallazgo propuesto por la IA se compara por clave de deduplicación con los de
+   herramientas del proyecto. En `tools_plus_ai` (la IA ve esos resultados) una
+   coincidencia se marca `duplicate_of_tool` y **no cuenta** como detección del modelo. En
+   `ai_code_review` (no los ve) se marca `overlap_tool`: detección independiente, que se
+   informa aparte. Sin coincidencia: `credited`. La atribución se fija al proponerla y la
+   base de datos impide cambiarla.
 4. Las métricas de detección por modelo solo cuentan hallazgos de origen `ai` que no son
    duplicados de herramienta. La mejora de clasificación y priorización se mide por
    separado.
@@ -291,7 +295,7 @@ importar → normalizar → huella → dedup determinista
   → revisión humana → métricas
 ```
 
-Las tareas de IA usan prompts versionados (`llm/prompts/<tarea>_v<n>.md`) y esquemas de
+Las tareas de IA usan prompts versionados (`pipeline/prompts/<tarea>_v<n>.md`) y esquemas de
 salida Pydantic. Una salida no válida provoca reintentos limitados; si siguen fallando, el
 hallazgo queda en `needs_human`, lo que cuenta como intervención humana.
 
@@ -383,20 +387,21 @@ security-lab/
 ├── docs/ARQUITECTURA.md                                                    ✅
 ├── app/
 │   ├── main.py                       navegación de 5 secciones             ✅
-│   ├── views/ ui · dashboard · projects · experiments · findings · models_config · models_tab ✅
+│   ├── views/ ui · dashboard · projects · experiments · findings · ai_review · models_config · models_tab ✅
 │   └── static/logo.svg                                                     ✅
 ├── src/security_lab/
 │   ├── config.py · context.py · cli.py                                     ✅
 │   ├── db/ base · models · session · migrations/                           ✅
 │   ├── domain/ enums · reproducibility · untrusted · scope · finding · fingerprint ✅
-│   ├── policies/ audit · redaction · scope_guard                           ✅  readonly_fs (F4)
+│   ├── policies/ audit · redaction · scope_guard · readonly_fs             ✅
 │   ├── services/ projects · scope · findings                               ✅
 │   ├── importers/ base · registry · semgrep · sarif · trivy · zap          ✅
 │   ├── synthetic.py                generador de datos de evaluación        ✅
 │   ├── llm/ core · http · credentials · endpoints · registry · gateway     ✅
 │   │   └── providers/ base · ollama · openai_compat · anthropic · fake     ✅
 │   ├── services/ models                                                    ✅
-│   ├── pipeline/                                                           F4
+│   ├── domain/ ai                  tareas, sugerencias y atribución        ✅
+│   ├── pipeline/ service · schemas · prompts · prompts/*.md                ✅
 │   ├── experiments/                                                        F5
 │   └── lab/                                                                F6
 ├── docker/lab/compose.yaml                                                 F6
@@ -417,7 +422,7 @@ trabajo y presentar un resumen con lo implementado, las limitaciones y los sigui
 | **1. Proyectos y alcance** | Proyectos, entornos, `ScopeGuard`, solicitudes y aprobaciones | Denegación por defecto, IP privada o pública, rebinding DNS, URL engañosas, symlinks, aprobación solo humana | ✅ |
 | **2. Importación y hallazgos** | Importadores, `Finding` con origen, huellas, dedup determinista, datos sintéticos, informes | Ficheros enormes o profundos, XXE y billion laughs, secretos nunca almacenados, origen inmutable en BD, inyección como dato inerte, inyección de fórmulas CSV, escape Markdown/HTML | ✅ |
 | **3. Pasarela de modelos** | Proveedores, registro, alta de modelos en la interfaz, redacción completa, coste, caché, proveedor simulado | Ningún secreto sale (proveedor espía), claves solo por entorno, sin tool calling | ✅ |
-| **4. Pipeline de IA** | Tareas, prompts versionados, enriquecimientos, atribución, revisión humana, análisis de código en solo lectura | Inyección de prompt en hallazgos y código, traversal y symlinks, la IA no puede cambiar el origen ni el alcance | ⏳ |
+| **4. Pipeline de IA** | Tareas, prompts versionados, enriquecimientos, atribución, revisión humana, análisis de código en solo lectura | Inyección de prompt en hallazgos y código, traversal y symlinks, la IA no puede cambiar el origen ni el alcance | ✅ |
 | **5. Experimentos y métricas** | Tres modalidades, datasets congelados, verdad de referencia, repetición, comparación y exportación | Repetición con la misma clave, aislamiento entre ejecuciones | ⏳ |
 | **6. Laboratorio Docker** | Compose con Juice Shop, ZAP, Semgrep y Trivy en red interna, acciones cerradas | Red interna sin salida, argv fijo, destinos validados por `ScopeGuard` | ⏳ |
 | **7. Endurecimiento** | Modelo de amenazas completo, revisión de dependencias, documentación final | Revisión de toda la batería | ⏳ |
@@ -511,3 +516,53 @@ trabajo y presentar un resumen con lo implementado, las limitaciones y los sigui
   - No se ha probado contra las APIs reales desde este entorno (sin claves ni red): las
     peticiones se validan con transportes simulados que reproducen los formatos documentados.
   - Sin *streaming*: las respuestas largas dependen del tiempo máximo configurado.
+
+### 9.5 Registro de la fase 4
+
+- **Implementado:**
+  - Lector de código en solo lectura (`policies/readonly_fs.py`): exige una ruta
+    autorizada por `ScopeGuard` para `static_code`, no sigue enlaces simbólicos (ni en
+    directorios ni en ficheros, con `O_NOFOLLOW`), rechaza una raíz que sea enlace, omite
+    binarios y aplica límites de tamaño y número de ficheros. Calcula la huella del árbol
+    leído, que queda en la ejecución.
+  - Prompts versionados (`triage_v1`, `code_review_v1`) con su SHA-256 registrado y
+    esquemas de salida estrictos (sin campos extra, longitudes acotadas).
+  - `AIPipeline` (`pipeline/service.py`):
+    - *Clasificación* por lotes de hallazgos de herramientas con referencias locales
+      (`H1`…): veredicto, severidad, prioridad, CWE, justificación, remediación y
+      posibles duplicados. La prioridad se limita a ±1 respecto a la base determinista.
+    - *Revisión de código* por lotes de fragmentos numerados; en `tools_plus_ai` se
+      añade como contexto lo que ya detectaron las herramientas en esos ficheros.
+    - Se descarta (y se cuenta) toda referencia fuera del lote: hallazgos inventados,
+      ficheros no enviados, líneas inexistentes y repeticiones.
+    - Si el modelo no responde de forma válida, cada hallazgo afectado queda en
+      `needs_human`.
+    - Cada ejecución (`ai_runs`) guarda modelo y parámetros, prompts con hash, huella del
+      código, llamadas, fallos, tokens, coste, tiempo, secretos ocultados, sugerencias y
+      descartes. Todo se audita (`ai.run_start`, `ai.run_finish`, `ai.review`).
+  - Revisión humana: solo `ActorKind.HUMAN`, y solo desde `app/views/ai_review.py`.
+    Aceptar un hallazgo propuesto crea un hallazgo de origen `ai` en un escaneo propio de
+    la ejecución. Triggers SQLite: el contenido y la atribución de una sugerencia no
+    cambian, solo se decide una vez y no se borra.
+  - Código sintético (`synthetic.generate_source`) alineado con los informes, con una
+    vulnerabilidad que ninguna herramienta detecta (IDOR) y un comentario con inyección.
+  - Pestaña *Análisis con IA* en *Hallazgos e informes*: lanzar ejecuciones, ver su
+    historial y aceptar o rechazar sugerencias, con un botón que genera el código de
+    ejemplo y crea la solicitud de alcance (que aprueba la persona).
+- **Tests:** 215 en total (17 nuevos). Inyección de prompt en informes y en código (queda
+  dentro del bloque no confiable y no altera nada), campos extra (`command`,
+  `scope_add`) rechazados sin crear solicitudes de alcance, referencias inventadas,
+  ficheros fuera del lote y líneas inexistentes descartados, atribución en ambas
+  modalidades, secretos del código ocultados en la red, ruta no autorizada sin llamadas
+  ni ejecución, modelo externo sin permiso de código, symlinks, revisión solo humana,
+  triggers de inmutabilidad, políticas estáticas (el pipeline no importa alcance ni red;
+  el lector no escribe) y un test de interfaz de la pestaña.
+- **Limitaciones:**
+  - La coincidencia con herramientas usa la clave de deduplicación (CWE y bloque de 3
+    líneas): un mismo fallo descrito con otro CWE o unas líneas más abajo cuenta como
+    nuevo; la revisión humana lo corrige al rechazarlo.
+  - Las propuestas de "mismo problema" se muestran pero no se fusionan.
+  - Las ejecuciones son síncronas en la interfaz: con modelos lentos y mucho código, la
+    página espera hasta terminar.
+  - Los prompts no se han evaluado todavía con modelos reales; la calidad se medirá en la
+    fase 5 frente a la verdad de referencia.

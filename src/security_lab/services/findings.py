@@ -275,6 +275,12 @@ class FindingService:
         with self._sessions() as s:
             return [_view(r) for r in self._query(s, flt)]
 
+    def list_findings_by_ids(self, ids: set[int]) -> list[FindingView]:
+        if not ids:
+            return []
+        with self._sessions() as s:
+            return [_view(r) for r in s.scalars(select(Finding).where(Finding.id.in_(ids)))]
+
     def get(self, finding_id: int) -> FindingView | None:
         with self._sessions() as s:
             row = s.get(Finding, finding_id)

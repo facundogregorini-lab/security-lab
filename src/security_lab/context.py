@@ -13,7 +13,9 @@ from security_lab.llm.credentials import KeySource
 from security_lab.llm.gateway import LLMGateway
 from security_lab.llm.http import HttpClient
 from security_lab.llm.registry import ProviderFactory, build_provider
+from security_lab.pipeline.service import AIPipeline
 from security_lab.policies.audit import AuditLog
+from security_lab.policies.readonly_fs import ReadOnlySourceReader
 from security_lab.policies.scope_guard import Resolver, ScopeGuard, system_resolver
 from security_lab.services.findings import FindingService
 from security_lab.services.models import ModelService
@@ -33,6 +35,8 @@ class AppContext:
     findings: FindingService
     gateway: LLMGateway
     models: ModelService
+    reader: ReadOnlySourceReader
+    ai: AIPipeline
 
 
 def build_context(
@@ -56,6 +60,9 @@ def build_context(
     )
     keys = KeySource(settings.secrets_env_path)
     gateway = LLMGateway(sessions, audit, http or HttpClient(), keys, provider_factory)
+    guard = ScopeGuard(sessions, audit, resolver)
+    models = ModelService(sessions, audit, gateway, keys)
+    reader = ReadOnlySourceReader(guard)
     return AppContext(
         settings=settings,
         engine=engine,
@@ -63,8 +70,10 @@ def build_context(
         audit=audit,
         projects=ProjectService(sessions, audit),
         scope=ScopeService(sessions, audit),
-        guard=ScopeGuard(sessions, audit, resolver),
+        guard=guard,
         findings=FindingService(sessions, audit),
         gateway=gateway,
-        models=ModelService(sessions, audit, gateway, keys),
+        models=models,
+        reader=reader,
+        ai=AIPipeline(sessions, audit, gateway, models, reader),
     )

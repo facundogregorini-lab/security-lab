@@ -55,6 +55,11 @@ class Settings(BaseModel):
         return self.home / "secrets.env"
 
     @property
+    def samples_dir(self) -> Path:
+        """Código sintético de ejemplo para probar la revisión con IA."""
+        return self.home / "samples"
+
+    @property
     def db_url(self) -> str:
         return f"sqlite:///{self.db_path}"
 

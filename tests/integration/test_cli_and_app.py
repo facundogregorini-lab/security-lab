@@ -176,3 +176,61 @@ def test_models_section_flow(env_home: Path, monkeypatch: pytest.MonkeyPatch) ->
     next(b for b in at.button if b.label == "Probar").click().run()
     assert not at.exception, at.exception
     assert any("MISSING_TEST_KEY" in e.value for e in at.error)
+
+
+def test_ai_review_tab_flow(env_home: Path) -> None:
+    import json
+
+    import httpx
+
+    from security_lab.context import build_context
+    from security_lab.domain.ai import SuggestionStatus
+    from security_lab.domain.enums import ExperimentMode, ProviderKind, ProviderTrust
+    from security_lab.llm.http import HttpClient
+    from security_lab.services.models import ModelInput
+    from security_lab.synthetic import generate
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        item = {
+            "ref": "H1",
+            "verdict": "true_positive",
+            "severity": "high",
+            "priority": 2,
+            "rationale": "<script>alert(1)</script> explicación",
+            "remediation": "Parametrizar.",
+            "same_issue_as": [],
+        }
+        reply = {"model": "m", "message": {"content": json.dumps({"items": [item]})}, "done": True}
+        return httpx.Response(200, json=reply)
+
+    ctx = build_context(http=HttpClient(transport=httpx.MockTransport(handler)))
+    pid = ctx.projects.create_project("ana", "Juice Shop").id
+    for name, data in generate(42).files.items():
+        ctx.findings.import_report(actor="ana", project_id=pid, filename=name, data=data)
+    model = ctx.models.create(
+        "ana",
+        ModelInput(
+            name="Local",
+            provider_kind=ProviderKind.OLLAMA,
+            model_name="qwen2.5-coder:7b",
+            trust=ProviderTrust.LOCAL,
+        ),
+    )
+    ctx.ai.run(actor="ana", project_id=pid, model_id=model.id, mode=ExperimentMode.TOOLS_PLUS_AI)
+    open_before = ctx.ai.count_open(pid)
+    assert open_before > 1
+
+    at = AppTest.from_string(_view_script("findings"), default_timeout=30)
+    at.run()
+    assert not at.exception, at.exception
+    assert any(t.label.startswith("Análisis con IA (") for t in at.tabs)
+    html = _html(at)
+    assert "<script>alert(1)</script>" not in html and "&lt;script&gt;" in html
+
+    accepted = next(b for b in at.button if b.label == "Aceptar" and not b.disabled)
+    accepted.click().run()
+    assert not at.exception, at.exception
+    sugs = ctx.ai.list_suggestions(pid)
+    assert sum(s.status == SuggestionStatus.ACCEPTED for s in sugs) == 1
+    assert ctx.ai.count_open(pid) == open_before - 1
+    assert ctx.audit.recent(limit=1, action_prefix="ai.")[0].action == "ai.review"

@@ -44,6 +44,7 @@ class SourceTool(StrEnum):
     TRIVY = "trivy"
     ZAP = "zap"
     SARIF = "sarif"  # otras herramientas que exportan SARIF
+    AI = "ai"  # hallazgo propuesto por un modelo y aceptado por una persona
 
 
 _TAG_RE = re.compile(r"<[^>]{0,500}>")

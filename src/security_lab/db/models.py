@@ -219,3 +219,53 @@ class LLMCache(Base):
     tokens_in: Mapped[int] = mapped_column(Integer)
     tokens_out: Mapped[int] = mapped_column(Integer)
     created_at: Mapped[str] = mapped_column(String(40))
+
+
+# --------------------------------------------------------------------------- fase 4
+class AIRun(Base):
+    __tablename__ = "ai_runs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), index=True)
+    mode: Mapped[str] = mapped_column(String(20))  # ExperimentMode
+    tasks: Mapped[list[str]] = mapped_column(JSON)
+    model_config_id: Mapped[int] = mapped_column(ForeignKey("model_configs.id"))
+    model_snapshot: Mapped[dict[str, Any]] = mapped_column(JSON)
+    prompts: Mapped[list[dict[str, str]]] = mapped_column(JSON)
+    code_root: Mapped[str] = mapped_column(String(1000), default="")
+    code_tree_sha256: Mapped[str] = mapped_column(String(64), default="")
+    code_files: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(12))
+    calls: Mapped[int] = mapped_column(Integer, default=0)
+    failed_calls: Mapped[int] = mapped_column(Integer, default=0)
+    tokens_in: Mapped[int] = mapped_column(Integer, default=0)
+    tokens_out: Mapped[int] = mapped_column(Integer, default=0)
+    cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    latency_ms: Mapped[int] = mapped_column(Integer, default=0)
+    secrets_redacted: Mapped[int] = mapped_column(Integer, default=0)
+    suggestions: Mapped[int] = mapped_column(Integer, default=0)
+    discarded: Mapped[int] = mapped_column(Integer, default=0)
+    error: Mapped[str] = mapped_column(Text, default="")
+    created_by: Mapped[str] = mapped_column(String(100))
+    started_at: Mapped[str] = mapped_column(String(40))
+    finished_at: Mapped[str] = mapped_column(String(40), default="")
+
+
+class AISuggestion(Base):
+    __tablename__ = "ai_suggestions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    run_id: Mapped[int] = mapped_column(ForeignKey("ai_runs.id"), index=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"))
+    kind: Mapped[str] = mapped_column(String(20))
+    finding_id: Mapped[int | None] = mapped_column(ForeignKey("findings.id"), nullable=True)
+    llm_call_id: Mapped[int | None] = mapped_column(ForeignKey("llm_calls.id"), nullable=True)
+    payload: Mapped[dict[str, Any]] = mapped_column(JSON)
+    attribution: Mapped[str] = mapped_column(String(20), default="")
+    matched_finding_id: Mapped[int | None] = mapped_column(ForeignKey("findings.id"), nullable=True)
+    status: Mapped[str] = mapped_column(String(12))
+    created_finding_id: Mapped[int | None] = mapped_column(ForeignKey("findings.id"), nullable=True)
+    reviewed_by: Mapped[str] = mapped_column(String(100), default="")
+    reviewed_at: Mapped[str] = mapped_column(String(40), default="")
+    review_note: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[str] = mapped_column(String(40))

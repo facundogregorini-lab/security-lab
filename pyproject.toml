@@ -48,6 +48,7 @@ ignore = ["RUF001", "RUF002", "RUF003"]  # texto en español con caracteres no A
 
 [tool.ruff.lint.per-file-ignores]
 "app/views/**" = ["E501"]  # tablas Markdown en texto de la interfaz
+"src/security_lab/synthetic.py" = ["E501", "S608"]  # código vulnerable sintético a propósito
 "tests/**" = ["S101", "S105", "S106", "S108", "S603", "S607"]
 
 [tool.mypy]
