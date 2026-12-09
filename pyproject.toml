@@ -1,0 +1,60 @@
+[project]
+name = "security-lab"
+version = "0.1.0"
+description = "Auditoría defensiva de aplicaciones propias y laboratorio comparativo de modelos de IA (MVP local)."
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "streamlit>=1.40",
+    "sqlalchemy>=2.0",
+    "alembic>=1.13",
+    "pydantic>=2.7",
+    "pyyaml>=6.0",
+]
+
+[project.scripts]
+security-lab = "security_lab.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.6",
+    "mypy>=1.11",
+    "types-PyYAML>=6.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/security_lab"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["security: tests de invariantes de seguridad"]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "app", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "RUF"]
+ignore = ["RUF001", "RUF002", "RUF003"]  # texto en español con caracteres no ASCII
+
+[tool.ruff.lint.per-file-ignores]
+"app/views/**" = ["E501"]  # tablas Markdown en texto de la interfaz
+"tests/**" = ["S101", "S105", "S106", "S108", "S603", "S607"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+packages = ["security_lab"]
+mypy_path = "src"
+plugins = []
+
+[[tool.mypy.overrides]]
+module = ["streamlit.*", "alembic.*"]
+ignore_missing_imports = true

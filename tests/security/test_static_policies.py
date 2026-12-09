@@ -1,0 +1,109 @@
+"""Invariantes estáticos: el código no puede ejecutar comandos ni abrir red salvo excepciones
+explícitas y revisadas. Las listas de excepciones crecen solo con revisión humana."""
+
+from __future__ import annotations
+
+import ast
+import tomllib
+from pathlib import Path
+
+import pytest
+
+from tests.conftest import REPO_ROOT
+
+pytestmark = pytest.mark.security
+
+CODE_DIRS = [REPO_ROOT / "src", REPO_ROOT / "app"]
+
+# Módulo (ruta relativa al repo) -> imports peligrosos permitidos. Vacío en la fase 0.
+# Fase 3 añadirá los proveedores de IA (red); fase 6 el ejecutor de laboratorio (subprocess).
+ALLOWED_DANGEROUS_IMPORTS: dict[str, set[str]] = {}
+
+DANGEROUS_MODULES = {
+    "subprocess",
+    "pty",
+    "pexpect",
+    "pickle",
+    "marshal",
+    "shelve",
+    "socket",
+    "urllib.request",
+    "http.client",
+    "requests",
+    "httpx",
+    "aiohttp",
+    "ftplib",
+    "telnetlib",
+    "smtplib",
+    "paramiko",
+    "docker",
+}
+DANGEROUS_CALLS = {"eval", "exec", "compile", "__import__"}
+DANGEROUS_OS_CALLS = {"system", "popen", "execv", "execve", "execvp", "spawnv", "spawnl", "fork"}
+
+
+def _python_files() -> list[Path]:
+    return [p for d in CODE_DIRS for p in d.rglob("*.py")]
+
+
+def _imports(tree: ast.AST) -> set[str]:
+    found: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            found.update(a.name for a in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            found.add(node.module)
+            found.update(f"{node.module}.{a.name}" for a in node.names)
+    return found
+
+
+def test_no_command_execution_or_network_outside_allowlist() -> None:
+    violations = []
+    for path in _python_files():
+        rel = str(path.relative_to(REPO_ROOT))
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        allowed = ALLOWED_DANGEROUS_IMPORTS.get(rel, set())
+        for imp in _imports(tree):
+            root_hits = {m for m in DANGEROUS_MODULES if imp == m or imp.startswith(m + ".")}
+            if root_hits - allowed:
+                violations.append(f"{rel}: import {imp}")
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            fn = node.func
+            if isinstance(fn, ast.Name) and fn.id in DANGEROUS_CALLS:
+                violations.append(f"{rel}:{node.lineno}: {fn.id}()")
+            if (
+                isinstance(fn, ast.Attribute)
+                and isinstance(fn.value, ast.Name)
+                and fn.value.id == "os"
+                and fn.attr in DANGEROUS_OS_CALLS
+            ):
+                violations.append(f"{rel}:{node.lineno}: os.{fn.attr}()")
+            for kw in node.keywords:
+                if kw.arg == "shell" and not (
+                    isinstance(kw.value, ast.Constant) and kw.value.value is False
+                ):
+                    violations.append(f"{rel}:{node.lineno}: shell=...")
+    assert not violations, "\n".join(violations)
+
+
+def test_streamlit_only_listens_locally() -> None:
+    cfg = tomllib.loads((REPO_ROOT / ".streamlit" / "config.toml").read_text())
+    assert cfg["server"]["address"] == "127.0.0.1"
+    assert cfg["server"]["enableXsrfProtection"] is True
+    assert cfg["browser"]["gatherUsageStats"] is False
+
+
+def test_secret_files_are_gitignored() -> None:
+    ignored = (REPO_ROOT / ".gitignore").read_text().splitlines()
+    for pattern in (".env", "*.key", "*.db", "var/", "artifacts/"):
+        assert pattern in ignored, pattern
+
+
+def test_example_env_has_no_values() -> None:
+    for line in (REPO_ROOT / ".env.example").read_text().splitlines():
+        stripped = line.strip()
+        if stripped and not stripped.startswith("#"):
+            key, _, value = stripped.partition("=")
+            assert value == "", f"{key} no debe tener valor en .env.example"

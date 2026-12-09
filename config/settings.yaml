@@ -1,0 +1,7 @@
+# Configuración no secreta de Security Lab.
+# Las claves de API NUNCA van aquí: se leen de variables de entorno (.env).
+app:
+  name: Security Lab
+audit:
+  # Tamaño máximo (en caracteres) del JSON de detalles de una entrada de auditoría.
+  max_details_chars: 20000

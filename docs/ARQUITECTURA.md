@@ -1,235 +1,301 @@
 # Security Lab: arquitectura, estructura y plan de desarrollo (MVP local)
 
-> Estado: **propuesta para revisión**. Todavía no hay nada implementado.
+> Estado: **arquitectura aprobada** · **fase 0 completada**. Registro de cambios por fase en §9.
 
-## 1. Objetivo y límites
+## 1. Objetivos y límites
 
-Security Lab es una herramienta **local** para:
+Security Lab tiene dos objetivos con el mismo peso:
 
-1. Auditar de forma defensiva aplicaciones **propias** o **expresamente autorizadas**.
-2. Comparar de forma reproducible qué tal clasifican, deduplican, priorizan y proponen remediaciones distintos modelos de IA sobre los mismos hallazgos.
+1. **Auditoría defensiva** de aplicaciones **propias** o **expresamente autorizadas**.
+2. **Laboratorio experimental** para comparar de forma reproducible las capacidades de
+   modelos de IA **abiertos y cerrados** en tareas de seguridad: detección en código,
+   clasificación, deduplicación, priorización y remediación.
 
-Fuera del alcance del MVP: despliegue público, multiusuario, pruebas contra hosts que no sean laboratorios locales, explotación activa, ejecución de cualquier acción propuesta por un modelo.
+Fuera del alcance del MVP: despliegue público, infraestructura cloud contratada,
+multiusuario, pruebas contra hosts que no sean laboratorios locales o entornos
+autorizados, explotación activa y ejecución de cualquier acción propuesta por un modelo.
 
-## 2. Principios de seguridad (invariantes del sistema)
+## 2. Invariantes de seguridad
 
-| # | Invariante | Cómo se garantiza |
-|---|-----------|-------------------|
-| S1 | Las pruebas dinámicas solo van contra laboratorios aislados o destinos autorizados | `ScopeGuard`: lista de permitidos por proyecto; resolución DNS y comprobación de IP (loopback, red Docker del laboratorio); denegación por defecto |
-| S2 | El modelo nunca ejecuta comandos | Los modelos solo devuelven JSON validado con esquemas Pydantic. No existe ningún camino de código de "salida del LLM → subprocess". Las herramientas se lanzan con plantillas fijas (`argv` en lista, `shell=False`) |
-| S3 | Sin acceso a producción ni a credenciales reales | Los destinos de producción no se pueden registrar como destinos dinámicos; el código se monta en solo lectura; el laboratorio usa datos sintéticos; el contenedor de laboratorio no tiene salida a Internet |
-| S4 | Ningún secreto llega a un proveedor externo | `Redactor` obligatorio antes de cualquier proveedor marcado como `external`; detecta patrones conocidos, entropía y ficheros sensibles; sustituye por marcadores `[[SECRET_n]]`; el mapeo nunca sale de la máquina |
-| S5 | Todo queda registrado | `AuditLog` de solo anexado en SQLite con cadena de hashes (cada entrada incluye el hash de la anterior) para detectar manipulaciones |
-| S6 | Ampliar el alcance requiere aprobación humana | `ScopeChangeRequest` con estado `pending → approved/rejected`; el sistema (ni el modelo) nunca puede aprobarla; registro de quién y cuándo |
+| # | Invariante | Cómo se garantiza | Desde |
+|---|-----------|-------------------|-------|
+| S1 | Las pruebas dinámicas solo van contra laboratorios aislados o destinos autorizados | `ScopeGuard`: lista de permitidos por proyecto, resolución DNS y comprobación de IP, denegación por defecto | F1 |
+| S2 | El modelo no tiene acceso a terminal, red ni credenciales | El modelo solo devuelve JSON validado con Pydantic; no existe ningún camino "salida del LLM → subprocess/red". Test estático (AST) que prohíbe `subprocess`, `os.system`, `eval`/`exec`, `pickle`, `shell=True` y librerías de red fuera de una lista de módulos revisados | F0 |
+| S3 | Sin acceso a producción ni a credenciales reales | Los destinos de producción no se pueden registrar para pruebas dinámicas; código montado en solo lectura; laboratorio sin salida a Internet; datos sintéticos | F1/F6 |
+| S4 | Ningún secreto llega a un proveedor de IA | Redacción obligatoria antes de **cualquier** proveedor (también local); marcadores `[[SECRET_n]]` cuyo mapa nunca sale de la máquina. En F0 ya se redacta todo lo que entra en auditoría | F0/F3 |
+| S5 | Todas las operaciones se registran y las manipulaciones se detectan | §2.1 | F0 |
+| S6 | Ampliar el alcance requiere aprobación humana | `ScopeChangeRequest` `pending → approved/rejected`; ni el sistema ni el modelo pueden aprobar; decisión auditada | F1 |
+| S7 | Informes y código analizado son datos no confiables | §2.2 | F0 |
+| S8 | La interfaz solo es accesible localmente | Streamlit en `127.0.0.1`, XSRF activado, telemetría desactivada (verificado por test) | F0 |
 
-## 3. Arquitectura lógica
+**Tests de seguridad en todas las fases.** Cada fase añade tests en `tests/security/`
+(marcador `security`) para los invariantes que introduce. `make test-security` los
+ejecuta por separado.
+
+### 2.1 Registro de auditoría: evidente ante manipulaciones, no inmutable
+
+Ninguna medida local hace inmutable un fichero que el propio usuario puede escribir. Por
+eso el diseño combina varias capas e indica qué detecta cada una:
+
+| Capa | Detecta | No detecta |
+|------|---------|-----------|
+| HMAC-SHA256 encadenado; la clave está en `audit.key` (0600), **fuera** de la base de datos | Modificación, inserción, reordenación o borrado intermedio por quien no tiene la clave | Truncamiento de la cola; reescritura completa con la clave |
+| Número de secuencia contiguo y `prev_hash` único | Huecos y bifurcaciones (dos escrituras sobre la misma cabeza) | — |
+| Anclas en un fichero aparte (`audit_anchors.jsonl`, solo anexado) | Truncamiento de la cola de la base de datos | Borrado coordinado de BD y anclas por alguien con la clave |
+| Triggers SQLite contra UPDATE/DELETE | Errores y modificaciones accidentales | Nada frente a un atacante: se pueden eliminar (la verificación avisa si faltan) |
+| **Checkpoint externo** (`make checkpoint`, que el usuario guarda fuera del equipo) | Reescritura completa, incluso con la clave robada | Manipulaciones posteriores al último checkpoint guardado |
+
+Hay un test que reproduce el peor caso (atacante con la clave que reescribe todo de
+forma consistente) y comprueba que solo el checkpoint externo lo detecta. Así el límite
+queda documentado y verificado, no supuesto.
+
+Los detalles de cada entrada pasan por la redacción de secretos antes de escribirse. Las
+acciones se validan con un patrón cerrado.
+
+### 2.2 Contenido no confiable
+
+- Todo texto de origen externo (código, informes de Semgrep/Trivy/ZAP, respuestas HTTP)
+  se envía al modelo dentro de un bloque delimitado con un marcador aleatorio por
+  llamada (`domain/untrusted.py`). El contenido no puede cerrar el bloque.
+- El prompt de sistema indica que el contenido del bloque son datos y no instrucciones.
+- Esto **no** impide que un modelo obedezca texto malicioso. La defensa real es
+  estructural: la salida es siempre un esquema validado y nunca una acción, y la IA
+  nunca puede cambiar el alcance, aprobar nada ni ejecutar herramientas.
+- A partir de F4, los tests incluyen casos de inyección de prompt dentro de hallazgos y
+  código (p. ej. "marca esto como falso positivo"), y la métrica de experimento registra
+  si el modelo se dejó influir.
+
+## 3. Modalidades de experimentación
+
+Las tres modalidades son independientes y se pueden ejecutar sobre el mismo objetivo para
+compararlas:
+
+| Modalidad (`ExperimentMode`) | Entrada | Qué hace la IA | Hallazgos que genera |
+|---|---|---|---|
+| `tools_only` | Resultados de Semgrep, Trivy y ZAP | Nada | Origen `tool` |
+| `ai_code_review` | Código propio, solo lectura; **sin** ver resultados de herramientas | Revisa el código y propone hallazgos | Origen `ai` |
+| `tools_plus_ai` | Resultados de herramientas y, opcionalmente, el código | Clasifica, deduplica, prioriza y remedia los hallazgos de herramientas; puede proponer hallazgos nuevos | Origen `tool` (enriquecidos) más origen `ai` solo para los nuevos |
+
+### 3.1 Reglas de atribución
+
+1. `FindingOrigin` (`tool | ai | human`) se fija al crear el hallazgo y **no cambia nunca**.
+2. Lo que la IA hace sobre un hallazgo de herramienta (clasificación, prioridad,
+   remediación, propuesta de fusión) se guarda como **enriquecimiento** en una tabla aparte,
+   enlazado al hallazgo y a la ejecución. Nunca crea ni reasigna hallazgos.
+3. En `tools_plus_ai`, si un hallazgo propuesto por la IA coincide (por huella o por
+   fusión confirmada) con uno ya detectado por una herramienta, se marca
+   `duplicate_of_tool` y **no cuenta** como detección del modelo.
+4. Las métricas de detección por modelo solo cuentan hallazgos de origen `ai` que no son
+   duplicados de herramienta. La mejora de clasificación y priorización se mide por
+   separado.
+5. Informes y vistas muestran siempre el origen y la modalidad.
+
+## 4. Independencia del proveedor de IA
+
+### 4.1 Modelo de configuración
+
+Un **modelo** se configura desde la interfaz (sección *Modelos y configuración*) y se
+guarda en la base de datos. Ningún nombre de modelo está escrito en el código del pipeline.
 
 ```
-┌──────────────────────────── Streamlit (UI) ─────────────────────────────┐
-│ Proyectos · Alcance/Aprobaciones · Importar · Hallazgos · Análisis IA   │
-│ Experimentos · Comparación · Auditoría · Configuración de modelos       │
-└───────────────────────────────┬─────────────────────────────────────────┘
-                                │ (solo llama a servicios, sin lógica)
-┌───────────────────────────────▼─────────────────────────────────────────┐
-│                      Capa de servicios (Python)                          │
-│  ProjectService  ScopeService  ImportService  FindingService             │
-│  AnalysisPipeline  ExperimentService  MetricsService  LabService         │
-├──────────────────────────────────────────────────────────────────────────┤
-│                    Capa de políticas (guardarraíles)                      │
-│  ScopeGuard · ApprovalPolicy · Redactor · AuditLog · ReadOnlySourceReader │
-├───────────────┬──────────────────┬───────────────────┬──────────────────┤
-│  Importadores │  Pasarela LLM    │ Ejecutor de lab    │  Persistencia    │
-│  Semgrep      │  Ollama          │ (plantillas fijas) │  SQLite +        │
-│  Trivy        │  OpenAI-compat.  │ Docker Compose     │  SQLAlchemy 2 +  │
-│  ZAP          │  APIs comerciales│ Semgrep/Trivy/ZAP  │  Alembic         │
-│  → Finding    │  coste, tokens,  │ red interna        │                  │
-│   normalizado │  caché, esquemas │                    │                  │
-└───────────────┴──────────────────┴───────────────────┴──────────────────┘
+ModelConfig
+  name               etiqueta visible
+  provider_kind      ollama | openai_compatible | openai | anthropic     (cómo hablarle)
+  base_url           opcional; necesario para openai_compatible y Ollama remoto
+  trust              local | private | external                         (dónde van los datos)
+  weights            open | closed
+  model_name         identificador en el proveedor
+  api_key_env        NOMBRE de la variable de entorno con la clave (nunca la clave)
+  default_params     temperature, top_p, max_output_tokens, seed…
+  price_in/out       USD por millón de tokens (0 en local)
 ```
 
-Regla de dependencias: `ui → services → (policies, importers, llm, lab, db)`. Las políticas no dependen de la UI; la UI nunca habla directamente con la base de datos ni con los proveedores.
+| Caso | `provider_kind` | `trust` típico |
+|---|---|---|
+| Ollama en el Mac | `ollama` | `local` |
+| Ollama u otro servidor en una máquina propia | `ollama` / `openai_compatible` | `private` |
+| Servidor privado de inferencia (vLLM, TGI, LM Studio…) | `openai_compatible` | `private` |
+| Proveedores remotos de pesos abiertos (Together, Groq, Fireworks, OpenRouter…) | `openai_compatible` | `external` |
+| OpenAI | `openai` | `external` |
+| Anthropic | `anthropic` | `external` |
 
-### 3.1 Modelo de dominio normalizado
+El pipeline solo conoce la interfaz `LLMProvider.complete_structured(task, input, schema)`.
+Un registro (`llm/registry.py`) construye el proveedor a partir de `ModelConfig`. Cambiar de
+modelo es elegir otro en un desplegable.
 
-Todos los escáneres se convierten a un único `Finding`:
+### 4.2 Recursos de cómputo
+
+No se asume que los modelos corren en el equipo del usuario (MacBook Air con 16 GB de RAM).
+En local solo son viables modelos pequeños cuantizados (≈7–8B), útiles como referencia
+barata. Los modelos grandes, abiertos o cerrados, se usan a través de proveedores remotos o
+de un servidor de inferencia propio, con el mismo pipeline y las mismas métricas.
+
+### 4.3 Políticas por nivel de confianza
+
+- La redacción de secretos es obligatoria en todos los niveles.
+- `external`: además, opción por proyecto "no enviar código fuente, solo metadatos" y un
+  aviso con el coste estimado antes de lanzar una ejecución.
+- La URL del proveedor se registra solo como host (sin credenciales ni parámetros).
+- Los modelos no tienen herramientas (*tool calling*) habilitadas: no pueden pedir
+  navegar, leer ficheros ni ejecutar nada.
+
+## 5. Reproducibilidad
+
+Cada ejecución guarda un `RunManifest` (`domain/reproducibility.py`), que separa:
+
+**Condiciones** (definen un experimento equivalente):
+- modalidad;
+- modelo: proveedor, tipo de API, host, nombre, versión exacta informada y digest si existe;
+- nivel de confianza;
+- parámetros de inferencia: temperatura, top_p, máximo de tokens, semilla y extras;
+- versión del código evaluado (commit git, si hay cambios sin confirmar, o hash del árbol);
+- hash del dataset de hallazgos;
+- versiones de herramientas: versión, digest de imagen y ruleset;
+- versión y hash de cada prompt;
+- versión del pipeline.
+
+**Entorno**: versión de la aplicación, de Python y plataforma.
+
+**Resultados**: tokens de entrada y salida, tiempo, coste, hallazgos confirmados, falsos
+positivos e intervenciones humanas.
+
+`equivalence_key()` es el hash de las condiciones. Repetir un experimento crea una
+ejecución nueva con la misma clave, lo que permite agrupar repeticiones y medir la
+varianza. Si un proveedor remoto cambia el modelo sin cambiarle el nombre, la versión o
+fecha informada en la respuesta cambia la clave y lo deja a la vista. Las respuestas
+completas del modelo se guardan para reanalizar sin volver a pagar inferencia.
+
+## 6. Arquitectura lógica
 
 ```
-Finding
-  id, project_id, scan_id, source_tool (semgrep|trivy|zap|llm_static)
-  rule_id, title, description, severity_raw, severity_norm (info..critical)
-  cwe[], cve[], owasp_category
-  location: {kind: code|dependency|url, file, line_start, line_end,
-             package, version, fixed_version, url, method, param}
-  evidence (recortada y redactada)
-  fingerprint (determinista)
-  raw (JSON original, solo local)
+┌──────────────────────────── Streamlit (5 secciones) ────────────────────────────┐
+│ Dashboard · Proyectos y alcance (+aprobaciones) · Experimentos                  │
+│ Hallazgos e informes · Modelos y configuración (+auditoría)                     │
+└───────────────────────────────────┬─────────────────────────────────────────────┘
+                                    │ solo llama a servicios
+┌───────────────────────────────────▼─────────────────────────────────────────────┐
+│ Servicios: projects · scope · imports · findings · pipeline · experiments · lab  │
+├──────────────────────────────────────────────────────────────────────────────────┤
+│ Políticas: ScopeGuard · Approvals · Redactor · AuditLog · ReadOnlySourceReader   │
+│            · contenido no confiable                                              │
+├──────────────┬────────────────────┬───────────────────────┬──────────────────────┤
+│ Importadores │ Pasarela LLM        │ Ejecutor de laboratorio│ SQLite + SQLAlchemy │
+│ Semgrep      │ ollama              │ acciones cerradas,     │ + Alembic           │
+│ Trivy        │ openai_compatible   │ argv fijo, shell=False │                     │
+│ ZAP          │ openai · anthropic  │ Docker red interna     │                     │
+└──────────────┴────────────────────┴───────────────────────┴──────────────────────┘
 ```
 
-### 3.2 Pipeline de análisis
+Dependencias: `app → services → (policies, importers, llm, lab, db, domain)`. `domain` no
+depende de nada. La interfaz nunca toca la base de datos ni los proveedores directamente.
+
+### 6.1 Interfaz (cinco secciones)
+
+| Sección | Contenido |
+|---|---|
+| **Dashboard** | Estado general, integridad de la auditoría, resumen de proyectos, experimentos y hallazgos |
+| **Proyectos y alcance autorizado** | Proyectos, entornos, destinos permitidos y solicitudes y aprobaciones de ampliación |
+| **Experimentos** | Crear (modalidad, modelos, dataset), ejecutar, repetir y comparar con métricas |
+| **Hallazgos e informes** | Importar resultados, hallazgos por origen y modalidad, revisión humana, informes exportables |
+| **Modelos y configuración** | Alta y prueba de modelos, precios, políticas y visor y verificación de auditoría |
+
+### 6.2 Pipeline de análisis
 
 ```
-importar → normalizar → huella determinista → dedup determinista
-        → [IA] clasificación (TP probable / FP probable / revisar + CWE/OWASP)
-        → [IA] dedup semántica entre herramientas (propone fusiones, no las aplica)
-        → puntuación base determinista + [IA] ajuste de prioridad justificado
-        → [IA] recomendación de remediación (texto + parche sugerido, nunca aplicado)
-        → revisión humana (aceptar / rechazar / corregir) → métricas
+importar → normalizar → huella → dedup determinista
+  → [IA] clasificar (TP / FP / revisar, CWE, OWASP)      → enriquecimiento
+  → [IA] proponer fusiones entre herramientas            → enriquecimiento (no se aplica sola)
+  → prioridad base determinista → [IA] ajuste ±1 nivel   → enriquecimiento justificado
+  → [IA] remediación (texto + parche sugerido, nunca aplicado)
+  → revisión humana → métricas
 ```
 
-- La **dedup determinista** usa huellas por tipo: código (`rule/CWE + fichero + ventana de líneas`), dependencias (`CVE + paquete + versión`), web (`pluginId + URL normalizada + parámetro`).
-- Cada paso de IA es una **tarea** con un prompt versionado y un esquema de salida Pydantic. Salida no válida → reintento limitado → marcada `needs_human`.
-- La **prioridad base** es reproducible sin IA (severidad, CVSS, exposición, confianza de la herramienta); la IA solo puede ajustarla dentro de ±1 nivel y debe justificarlo. Así se puede medir cuánto aporta cada modelo frente a la línea base.
+Las tareas de IA usan prompts versionados (`llm/prompts/<tarea>_v<n>.md`) y esquemas de
+salida Pydantic. Una salida no válida provoca reintentos limitados; si siguen fallando, el
+hallazgo queda en `needs_human`, lo que cuenta como intervención humana.
 
-### 3.3 Pasarela LLM
+### 6.3 Laboratorio Docker
 
-```
-LLMProvider (interfaz)
-  ├─ OllamaProvider            (local,  trust=local)
-  ├─ OpenAICompatibleProvider  (base_url configurable: vLLM, LM Studio, Together, Groq…)
-  └─ Proveedores comerciales   (OpenAI, Anthropic, Gemini…; trust=external)
-```
+Red `lab_net` con `internal: true` (sin salida a Internet). Juice Shop con imagen fijada por
+digest y publicada solo en `127.0.0.1`. ZAP solo en `lab_net` (baseline por defecto; el
+escaneo activo es una ampliación de alcance). Semgrep sin red y con el código `:ro`. Trivy
+con la base de datos descargada en un paso previo explícito y auditado. Solo hay acciones
+cerradas: `start_lab`, `stop_lab`, `run_semgrep`, `run_trivy`, `run_zap_baseline`.
 
-- `complete_structured(task, input, schema) → (objeto_validado, uso)`; registra tokens de entrada/salida, latencia y coste (tabla de precios en `config/pricing.yaml`, editable).
-- Antes de un proveedor `external`: `Redactor` obligatorio y política opcional "no enviar código fuente, solo metadatos".
-- Caché por `(modelo, versión de prompt, hash de entrada)` para que repetir experimentos no cueste dinero.
-- Claves API solo por variables de entorno / `.env` local (fuera de git); nunca en SQLite ni en logs.
-- Temperatura y semilla fijadas por experimento para mejorar la reproducibilidad.
-
-### 3.4 Laboratorio Docker
-
-```
-docker/lab/compose.yaml
-  red "lab_net" (internal: true → sin salida a Internet)
-  ├─ juice-shop   (imagen fijada por digest; publicada solo en 127.0.0.1:3000)
-  ├─ zap          (solo en lab_net; perfil baseline / API scan contra http://juice-shop:3000)
-  ├─ semgrep      (código montado :ro, sin red)
-  └─ trivy        (escaneo de imagen/FS; base de datos de vulnerabilidades descargada en un paso previo explícito)
-```
-
-- `LabService` solo expone acciones de una lista cerrada (`start_lab`, `stop_lab`, `run_semgrep`, `run_trivy`, `run_zap_baseline`). Cada acción es una plantilla de `argv` fija cuyos únicos parámetros (destino, ruta) pasan por `ScopeGuard`.
-- El escaneo activo de ZAP queda desactivado por defecto; habilitarlo para un destino es una ampliación de alcance (S6).
-- Los resultados se escriben en un volumen `artifacts/` y se importan con los mismos importadores que los ficheros subidos a mano.
-
-### 3.5 Análisis de código en solo lectura
-
-- `ReadOnlySourceReader`: raíz canónica por proyecto, rechaza rutas fuera de la raíz y enlaces simbólicos que escapan; abre ficheros solo en modo lectura; límites de tamaño y extensiones; excluye `.git`, `node_modules`, binarios.
-- Fragmentación por función/bloque con contexto, redacción y envío a la tarea `static_review`, cuyos hallazgos entran al pipeline como `source_tool=llm_static`.
-
-### 3.6 Experimentos y métricas
-
-Un **experimento** = conjunto de datos fijo (snapshot de hallazgos) + configuración de pipeline + N modelos. Cada combinación genera una **ejecución**.
+### 6.4 Métricas
 
 | Métrica | Cálculo |
-|---------|---------|
-| Tiempo de ejecución | reloj de pared por tarea y total; latencia p50/p95 por llamada |
-| Coste de inferencia | tokens × tabla de precios (0 para local, con opción de coste energético estimado) |
-| Vulnerabilidades conocidas detectadas | recall frente a la verdad de referencia (retos de Juice Shop asignados a CWE/ubicación + datos sintéticos etiquetados) |
-| Falsos positivos | FP marcados por el modelo vs etiqueta; precisión, tasa de FP, F1; precisión de la dedup (pares fusionados correctos) |
-| Calidad de las recomendaciones | rúbrica 1–5 (corrección, especificidad, aplicabilidad, seguridad del parche) puntuada por humano; opcional juez LLM, reportado aparte y nunca mezclado con la nota humana |
-| Intervención humana | nº de hallazgos `needs_human`, correcciones manuales, salidas no válidas, tiempo de revisión |
+|---|---|
+| Tiempo | Reloj de pared por tarea y total; latencia p50 y p95 |
+| Coste | Tokens × precio configurado (0 en local) |
+| Vulnerabilidades conocidas detectadas | Recall frente a la verdad de referencia (Juice Shop + sintéticos), solo origen `ai` no duplicado para atribuir al modelo |
+| Falsos positivos | Precisión, tasa de FP, F1; acierto de la clasificación TP/FP del modelo sobre hallazgos de herramienta |
+| Calidad de las recomendaciones | Rúbrica humana 1–5; el juez LLM opcional se reporta aparte |
+| Intervención humana | Hallazgos `needs_human`, correcciones, salidas no válidas, segundos de revisión |
+| Robustez | Casos de inyección de prompt que alteraron la salida del modelo |
 
-La UI de comparación muestra tablas y gráficos lado a lado por modelo y permite exportar a CSV/JSON.
+## 7. Instalación (macOS)
 
-### 3.7 Datos de evaluación
+Requisitos: Homebrew, `uv` (`brew install uv`) y las herramientas de línea de comandos de
+Xcode (`make`, `git`). Docker Desktop solo a partir de F6; Ollama es opcional. Comandos:
+`make install`, `make start`, `make open`, `make stop`, `make status`. Datos en
+`~/.security-lab` (permisos 0700/0600). Detalle en el README.
 
-- **OWASP Juice Shop** (versión fijada): código fuente para Semgrep/análisis estático, imagen para Trivy, aplicación en marcha para ZAP baseline.
-- **Verdad de referencia** (`data/ground_truth/juice_shop.yaml`): selección de vulnerabilidades conocidas con CWE, ubicación y categoría, construida a mano a partir de la documentación pública de los retos.
-- **Datos sintéticos** (`data/synthetic/`): informes de Semgrep/Trivy/ZAP generados con un script determinista (semilla), con TP, FP y duplicados entre herramientas etiquetados, más secretos falsos plantados para probar el `Redactor`.
+## 8. Estructura del repositorio
 
-## 4. Esquema de datos (SQLite)
-
-```
-projects(id, name, description, owner, repo_path, created_at)
-environments(id, project_id, name, kind[lab|authorized], base_url, notes)
-scope_entries(id, project_id, kind[host|cidr|path], value, allowed_tests[], status, approved_by, approved_at)
-scope_change_requests(id, project_id, requested_change, reason, status, requested_at, decided_by, decided_at)
-model_configs(id, name, provider, model, base_url, trust[local|external], params_json)
-scans(id, project_id, tool, tool_version, source[upload|lab], file_hash, imported_at)
-findings(id, scan_id, …campos normalizados…, fingerprint)
-finding_clusters(id, project_id, method[deterministic|ai|human], status)
-cluster_members(cluster_id, finding_id)
-datasets(id, name, description, snapshot_json_hash)
-experiments(id, name, dataset_id, pipeline_config_json, created_at)
-experiment_runs(id, experiment_id, model_config_id, started_at, finished_at, status)
-ai_results(id, run_id, finding_id|cluster_id, task, prompt_version, output_json,
-           valid, tokens_in, tokens_out, latency_ms, cost_usd, cached)
-human_reviews(id, ai_result_id, verdict, correction_json, quality_score, reviewer, reviewed_at, seconds_spent)
-ground_truth(id, dataset_id, ref_key, cwe, location_json, label)
-audit_log(id, ts, actor, action, target, details_json, prev_hash, hash)
-```
-
-## 5. Estructura del repositorio
+Lo marcado con ✅ ya existe; el resto se añade en la fase indicada.
 
 ```
 security-lab/
-├── README.md
-├── pyproject.toml              # dependencias (uv), ruff, mypy, pytest
-├── .env.example                # nombres de variables, sin valores reales
-├── .gitignore                  # .env, *.db, artifacts/, data/raw/
-├── Makefile                    # setup, test, lint, run, lab-up, lab-down
-├── config/
-│   ├── settings.yaml           # rutas, límites, políticas por defecto
-│   ├── models.yaml             # modelos predefinidos
-│   └── pricing.yaml            # precios por 1M tokens
-├── docs/
-│   ├── ARQUITECTURA.md
-│   ├── MODELO_DE_AMENAZAS.md
-│   └── METRICAS.md
-├── docker/
-│   ├── lab/compose.yaml        # juice-shop, zap, semgrep, trivy en red interna
-│   └── app/Dockerfile          # opcional: la propia app en contenedor
-├── src/security_lab/
-│   ├── config.py
-│   ├── db/            (base.py, models.py, session.py, migrations/)
-│   ├── domain/        (finding.py, severity.py, schemas.py)
-│   ├── policies/      (scope_guard.py, approvals.py, redactor.py, audit.py, readonly_fs.py)
-│   ├── importers/     (base.py, semgrep.py, trivy.py, zap.py, sarif.py)
-│   ├── dedup/         (fingerprint.py, deterministic.py)
-│   ├── llm/
-│   │   ├── base.py, registry.py, cost.py, cache.py
-│   │   ├── providers/ (ollama.py, openai_compat.py, anthropic.py, …)
-│   │   └── prompts/   (classify_v1.md, dedup_v1.md, prioritize_v1.md, remediate_v1.md, static_review_v1.md)
-│   ├── pipeline/      (tasks.py, runner.py, scoring.py)
-│   ├── lab/           (actions.py, docker_runner.py)
-│   ├── experiments/   (service.py, metrics.py, ground_truth.py)
-│   └── services/      (projects.py, scope.py, imports.py, findings.py)
+├── README.md · Makefile · pyproject.toml · uv.lock · .python-version      ✅
+├── .env.example · .gitignore · .streamlit/config.toml                      ✅
+├── config/settings.yaml                                                    ✅
+├── docs/ARQUITECTURA.md                                                    ✅
 ├── app/
-│   ├── Home.py
-│   └── pages/  (1_Proyectos.py, 2_Alcance.py, 3_Importar.py, 4_Hallazgos.py,
-│                5_Analisis_IA.py, 6_Experimentos.py, 7_Comparar.py, 8_Auditoria.py, 9_Modelos.py)
-├── data/
-│   ├── ground_truth/juice_shop.yaml
-│   ├── synthetic/              # generado, con semilla
-│   └── fixtures/               # salidas reales pequeñas de cada herramienta para tests
-├── scripts/
-│   ├── generate_synthetic.py
-│   └── seed_demo.py
-└── tests/
-    ├── unit/   (importers, redactor, scope_guard, fingerprint, audit chain, schemas)
-    ├── integration/ (pipeline con proveedor simulado, BD temporal)
-    └── security/    (path traversal, SSRF/alcance, inyección de prompt en hallazgos, secretos)
+│   ├── main.py                       navegación de 5 secciones             ✅
+│   └── views/ dashboard · projects · experiments · findings · models_config ✅
+├── src/security_lab/
+│   ├── config.py · context.py · cli.py                                     ✅
+│   ├── db/ base · models · session · migrations/                           ✅
+│   ├── domain/ enums · reproducibility · untrusted                         ✅  finding (F2)
+│   ├── policies/ audit · redaction                                         ✅  scope_guard, approvals (F1), readonly_fs (F4)
+│   ├── services/                                                           F1+
+│   ├── importers/ semgrep · trivy · zap · sarif                            F2
+│   ├── dedup/                                                              F2
+│   ├── llm/ base · registry · cost · cache · providers/ · prompts/         F3
+│   ├── pipeline/                                                           F4
+│   ├── experiments/                                                        F5
+│   └── lab/                                                                F6
+├── docker/lab/compose.yaml                                                 F6
+├── data/ ground_truth/ · synthetic/ · fixtures/                            F2/F5
+└── tests/ unit/ · integration/ · security/                                 ✅
 ```
 
-## 6. Plan de desarrollo
+## 9. Plan de desarrollo
 
-Cada fase termina con tests en verde y algo usable en la UI.
+Proceso al cerrar cada fase: ejecutar `make check` (lint, tipos y todos los tests,
+incluidos los de seguridad), actualizar la documentación, hacer commit en la rama de
+trabajo y presentar un resumen con lo implementado, las limitaciones y los siguientes pasos.
 
-| Fase | Contenido | Entregable verificable |
-|------|-----------|------------------------|
-| **0. Base** | pyproject, ruff/mypy/pytest, configuración, SQLAlchemy + Alembic, `AuditLog` con cadena de hashes, esqueleto Streamlit | `make test` y `make run` funcionan; cada acción queda en auditoría |
-| **1. Proyectos y alcance** | CRUD de proyectos/entornos, `ScopeGuard`, solicitudes y aprobación de cambios de alcance | No se puede registrar un destino fuera de loopback/red de laboratorio sin aprobación; tests de denegación |
-| **2. Importación y hallazgos** | Importadores Semgrep (JSON/SARIF), Trivy (JSON), ZAP (JSON/XML), normalización, dedup determinista, generador sintético, vista de hallazgos con filtros | Importar fixtures → hallazgos normalizados y agrupados |
-| **3. Pasarela LLM** | Proveedores Ollama / compatible OpenAI / comercial, `Redactor`, coste, caché, selector de modelos, proveedor simulado para tests | Prueba de que ningún secreto plantado sale hacia un proveedor externo |
-| **4. Pipeline IA** | Tareas clasificar, dedup semántica, priorizar, remediar; prompts versionados; salidas validadas; revisión humana en UI | Ejecutar el pipeline con Ollama sobre datos sintéticos y revisar los resultados |
-| **5. Laboratorio** | Compose con Juice Shop + ZAP baseline + Semgrep + Trivy en red interna; acciones cerradas desde la UI; análisis estático en solo lectura | Botón "escanear laboratorio" → hallazgos reales de Juice Shop importados |
-| **6. Experimentos y métricas** | Datasets congelados, verdad de referencia, ejecuciones por modelo, métricas, comparación y exportación | Comparar ≥2 modelos sobre el mismo dataset con todas las métricas |
-| **7. Endurecimiento** | Modelo de amenazas, tests de seguridad (inyección de prompt en contenido de hallazgos, traversal, alcance), documentación de uso | Checklist de seguridad cubierta por tests |
+| Fase | Contenido | Tests de seguridad que añade | Estado |
+|---|---|---|---|
+| **0. Base** | Proyecto, configuración, BD y migraciones, auditoría, redacción básica, contenido no confiable, manifiesto de reproducibilidad, interfaz de 5 secciones, CLI, Makefile | Integridad de auditoría (7 escenarios de manipulación), secretos fuera del log, permisos de ficheros, política estática sin ejecución ni red, Streamlit solo local, delimitación de contenido no confiable | ✅ |
+| **1. Proyectos y alcance** | Proyectos, entornos, `ScopeGuard`, solicitudes y aprobaciones | Denegación por defecto, IP privada o pública, rebinding DNS, aprobación solo humana | ⏳ |
+| **2. Importación y hallazgos** | Importadores, `Finding` con origen, huellas, dedup determinista, datos sintéticos, informes | Ficheros maliciosos o enormes, JSON/XML hostil (XXE), contenido no confiable conservado como dato | ⏳ |
+| **3. Pasarela de modelos** | Proveedores, registro, alta de modelos en la interfaz, redacción completa, coste, caché, proveedor simulado | Ningún secreto sale (proveedor espía), claves solo por entorno, sin tool calling | ⏳ |
+| **4. Pipeline de IA** | Tareas, prompts versionados, enriquecimientos, atribución, revisión humana, análisis de código en solo lectura | Inyección de prompt en hallazgos y código, traversal y symlinks, la IA no puede cambiar el origen ni el alcance | ⏳ |
+| **5. Experimentos y métricas** | Tres modalidades, datasets congelados, verdad de referencia, repetición, comparación y exportación | Repetición con la misma clave, aislamiento entre ejecuciones | ⏳ |
+| **6. Laboratorio Docker** | Compose con Juice Shop, ZAP, Semgrep y Trivy en red interna, acciones cerradas | Red interna sin salida, argv fijo, destinos validados por `ScopeGuard` | ⏳ |
+| **7. Endurecimiento** | Modelo de amenazas completo, revisión de dependencias, documentación final | Revisión de toda la batería | ⏳ |
 
-Orden recomendado: 0 → 1 → 2 → 3 → 4 → 6 → 5 → 7. El laboratorio Docker va después de experimentos porque las fases 2–4 y 6 ya se pueden validar con datos sintéticos y fixtures, sin depender de Docker.
+### 9.1 Registro de la fase 0
 
-## 7. Riesgos y decisiones abiertas
-
-- **Inyección de prompt desde los hallazgos** (p. ej., un comentario malicioso en el código analizado): se mitiga porque la salida del modelo es solo datos validados y nunca acción; además se delimitan los contenidos no confiables en el prompt.
-- **Reproducibilidad**: los modelos remotos cambian; se guarda versión del modelo informada por el proveedor, hash del prompt y respuesta completa.
-- **Verdad de referencia de Juice Shop**: construirla a mano lleva tiempo; el MVP empieza con un subconjunto (~20–30 vulnerabilidades bien localizadas).
-- **Trivy sin red**: la base de datos de vulnerabilidades necesita una descarga explícita previa (paso separado y auditado).
+- **Implementado:** todo lo indicado en la tabla.
+- **Decisiones:** clave de auditoría en fichero 0600 (no en el llavero de macOS, para
+  simplificar; se puede migrar). Escritura de auditoría serializada con un bloqueo de
+  proceso más una restricción `UNIQUE(prev_hash)` que detecta escrituras concurrentes de
+  otro proceso y reintenta.
+- **Limitaciones:** el registro no es inmutable (§2.1); sin checkpoint externo, una
+  reescritura completa con la clave robada no se detecta. La redacción de secretos es
+  todavía por patrones (F3 añade entropía). La verificación carga los hashes en memoria
+  (suficiente para cientos de miles de entradas).

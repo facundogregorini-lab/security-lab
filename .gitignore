@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+*.egg-info/
+dist/
+build/
+
+# Secretos y datos locales: nunca en git
+.env
+.env.*
+!.env.example
+*.key
+*.db
+*.db-*
+*.sqlite*
+var/
+artifacts/
+data/raw/
+
+# macOS
+.DS_Store
