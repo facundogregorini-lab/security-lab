@@ -10,6 +10,8 @@ from sqlalchemy.orm import Session, sessionmaker
 from security_lab.config import Settings, get_settings
 from security_lab.db.session import get_engine, make_session_factory, run_migrations
 from security_lab.experiments.service import ExperimentService
+from security_lab.lab.executor import Executor, SubprocessExecutor
+from security_lab.lab.runner import LabRunner
 from security_lab.llm.credentials import KeySource
 from security_lab.llm.gateway import LLMGateway
 from security_lab.llm.http import HttpClient
@@ -39,6 +41,7 @@ class AppContext:
     reader: ReadOnlySourceReader
     ai: AIPipeline
     experiments: ExperimentService
+    lab: LabRunner
 
 
 def build_context(
@@ -47,6 +50,7 @@ def build_context(
     *,
     http: HttpClient | None = None,
     provider_factory: ProviderFactory = build_provider,
+    lab_executor: Executor | None = None,
 ) -> AppContext:
     settings = settings or get_settings()
     engine = get_engine(settings.db_url)
@@ -66,6 +70,10 @@ def build_context(
     models = ModelService(sessions, audit, gateway, keys)
     reader = ReadOnlySourceReader(guard)
     ai = AIPipeline(sessions, audit, gateway, models, reader)
+    findings = FindingService(sessions, audit)
+    lab = LabRunner(
+        sessions, audit, findings, settings.lab_dir, lab_executor or SubprocessExecutor()
+    )
     return AppContext(
         settings=settings,
         engine=engine,
@@ -74,10 +82,11 @@ def build_context(
         projects=ProjectService(sessions, audit),
         scope=ScopeService(sessions, audit),
         guard=guard,
-        findings=FindingService(sessions, audit),
+        findings=findings,
         gateway=gateway,
         models=models,
         reader=reader,
         ai=ai,
-        experiments=ExperimentService(sessions, audit, ai, models, reader),
+        experiments=ExperimentService(sessions, audit, ai, models, reader, lab),
+        lab=lab,
     )

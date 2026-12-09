@@ -1,0 +1,58 @@
+# Reglas locales de Semgrep para el laboratorio (sin descargar reglas de internet).
+# Pocas y explícitas: sirven de línea base reproducible. Puedes añadir las tuyas.
+rules:
+  - id: sequelize-raw-query-template
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Consulta SQL construida con interpolación de datos.
+    metadata:
+      cwe: ["CWE-89: SQL Injection"]
+      confidence: MEDIUM
+    pattern-either:
+      - pattern: $DB.sequelize.query(`...${$X}...`, ...)
+      - pattern: $DB.query(`...${$X}...`, ...)
+
+  - id: angular-bypass-security-trust-html
+    languages: [typescript]
+    severity: WARNING
+    message: bypassSecurityTrustHtml desactiva la protección frente a XSS.
+    metadata:
+      cwe: ["CWE-79: Cross-site Scripting"]
+      confidence: MEDIUM
+    pattern: $S.bypassSecurityTrustHtml($X)
+
+  - id: md5-hash
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: MD5 no es adecuado para contraseñas.
+    metadata:
+      cwe: ["CWE-328: Use of Weak Hash"]
+      confidence: MEDIUM
+    pattern: crypto.createHash('md5')
+
+  - id: express-redirect-user-input
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: Redirección a una URL que puede venir de la petición.
+    metadata:
+      cwe: ["CWE-601: Open Redirect"]
+      confidence: LOW
+    pattern: $RES.redirect($URL)
+
+  - id: express-sendfile-path-resolve
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: Fichero servido a partir de una ruta construida con datos de la petición.
+    metadata:
+      cwe: ["CWE-22: Path Traversal"]
+      confidence: LOW
+    pattern: $RES.sendFile(path.resolve(...))
+
+  - id: mongo-update-request-body
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Consulta NoSQL con un objeto tomado de la petición.
+    metadata:
+      cwe: ["CWE-943: NoSQL Injection"]
+      confidence: MEDIUM
+    pattern: '$C.update({ _id: $REQ.body.$F }, ...)'

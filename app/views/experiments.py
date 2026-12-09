@@ -183,6 +183,7 @@ def _comparison_row(r: ComparisonRow) -> dict[str, object]:
         "Intervenciones humanas": r.human_interventions.fmt(1),
         "Valoración (1–5)": r.rating.fmt(1),
         "Tiempo (s)": r.wall_time_s.fmt(1),
+        "Tiempo herramientas (s)": r.tools_time_s.fmt(1),
         "Coste (USD)": r.cost_usd.fmt(4),
         "Tokens": r.tokens.fmt(0),
     }

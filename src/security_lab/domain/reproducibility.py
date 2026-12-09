@@ -79,6 +79,7 @@ class Results(BaseModel):
     tokens_in: int = 0
     tokens_out: int = 0
     wall_time_s: float = 0.0
+    tools_time_s: float = 0.0  # lo que tardaron las herramientas (laboratorio)
     cost_usd: float = 0.0
     confirmed_findings: int = 0
     false_positives: int = 0

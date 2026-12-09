@@ -16,12 +16,13 @@ pytestmark = pytest.mark.security
 CODE_DIRS = [REPO_ROOT / "src", REPO_ROOT / "app"]
 
 # Módulo (ruta relativa al repo) -> imports peligrosos permitidos, con su justificación.
-# Fase 6 añadirá el ejecutor de laboratorio (subprocess).
 ALLOWED_DANGEROUS_IMPORTS: dict[str, set[str]] = {
     # Solo resolución DNS para validar destinos (getaddrinfo); no abre conexiones.
     "src/security_lab/policies/scope_guard.py": {"socket"},
     # Único cliente HTTP: sin redirecciones, sin proxies del entorno, respuestas acotadas.
     "src/security_lab/llm/http.py": {"httpx"},
+    # Único ejecutor de procesos: solo docker, argv fijo de lab.actions, sin shell.
+    "src/security_lab/lab/executor.py": {"subprocess"},
 }
 
 # Únicos módulos que pueden leer variables de entorno.
@@ -258,3 +259,39 @@ def test_ground_truth_unreachable_from_model_side() -> None:
             bad = {m for m in _imports(ast.parse(text)) if m.startswith(forbidden)}
             assert not bad, f"{path.name}: {bad}"
             assert "GroundTruthRow" not in text and "ground_truths" not in text, path.name
+
+
+LAB_ACTIONS = {"scan_url", "scan_code", "start_lab", "stop_lab", "prepare_lab"}
+
+
+def test_lab_actions_only_from_human_ui() -> None:
+    callers = set()
+    for path in _python_files():
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and node.attr in LAB_ACTIONS:
+                callers.add(str(path.relative_to(REPO_ROOT)))
+    callers.discard("src/security_lab/lab/runner.py")  # definición
+    assert callers <= {"app/views/lab.py", "src/security_lab/cli.py"}, callers
+
+
+def test_model_side_cannot_reach_lab() -> None:
+    for sub in ("pipeline", "llm"):
+        for path in (REPO_ROOT / "src/security_lab" / sub).rglob("*.py"):
+            bad = {
+                m
+                for m in _imports(ast.parse(path.read_text(encoding="utf-8")))
+                if m.startswith("security_lab.lab")
+            }
+            assert not bad, f"{path.name}: {bad}"
+
+
+def test_lab_commands_only_built_from_fixed_actions() -> None:
+    """Ningún módulo fuera de lab/ construye CommandSpec ni llama al ejecutor."""
+    for path in _python_files():
+        rel = str(path.relative_to(REPO_ROOT))
+        if rel.startswith("src/security_lab/lab/"):
+            continue
+        text = path.read_text(encoding="utf-8")
+        assert "CommandSpec(" not in text, rel
+        assert "SubprocessExecutor(" not in text or rel == "src/security_lab/context.py", rel

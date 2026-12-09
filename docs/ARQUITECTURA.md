@@ -73,8 +73,8 @@ acciones se validan con un patrón cerrado.
 - **Rangos siempre prohibidos:** `0.0.0.0/8`, link-local (incluidos los metadatos cloud
   `169.254.169.254`), CGNAT, multicast, reservados, `::`, `fe80::/10`, `ff00::/8` y los
   metadatos de AWS en IPv6.
-- **DNS rebinding:** la decisión devuelve `pinned_ips`. El ejecutor del laboratorio (F6)
-  debe conectar a esas IP y no volver a resolver. Cada comprobación vuelve a resolver, así
+- **DNS rebinding:** la decisión devuelve `pinned_ips`. El laboratorio (F6) usa un resolvedor
+  estático y pasa la IP a ZAP con `--add-host`, de modo que no vuelve a resolver. Cada comprobación vuelve a resolver, así
   que un cambio de DNS posterior a la aprobación se detecta.
 - **Rutas:** se canonicalizan resolviendo enlaces simbólicos; se rechazan `..` y los
   enlaces que escapan del directorio autorizado.
@@ -301,11 +301,20 @@ hallazgo queda en `needs_human`, lo que cuenta como intervención humana.
 
 ### 6.3 Laboratorio Docker
 
-Red `lab_net` con `internal: true` (sin salida a Internet). Juice Shop con imagen fijada por
-digest y publicada solo en `127.0.0.1`. ZAP solo en `lab_net` (baseline por defecto; el
-escaneo activo es una ampliación de alcance). Semgrep sin red y con el código `:ro`. Trivy
-con la base de datos descargada en un paso previo explícito y auditado. Solo hay acciones
-cerradas: `start_lab`, `stop_lab`, `run_semgrep`, `run_trivy`, `run_zap_baseline`.
+Red `securitylab_lab` (172.30.0.0/24) con `internal: true`: sin salida a Internet y sin
+puertos publicados. Juice Shop (imagen fijada por etiqueta) con `cap_drop: ALL`,
+`no-new-privileges`, límites de memoria, CPU y procesos. ZAP solo en esa red, con el
+destino fijado por `--add-host` a la IP estática del servicio (sin DNS: el `ScopeGuard`
+del laboratorio usa un resolvedor estático y rechaza cualquier otro nombre). El baseline
+es el modo por defecto; el escaneo completo exige `dynamic_active`, que es una ampliación
+de alcance. Semgrep (reglas locales) y Trivy (`--offline-scan`, base de datos descargada
+en el paso previo explícito y auditado `lab-prepare`) corren con `--network none` y el
+código montado en solo lectura. Solo hay acciones cerradas (`LabAction`): preparar,
+arrancar, detener, ZAP baseline/completo, Semgrep y Trivy. Cada una construye un argv
+fijo en Python; un único ejecutor (`lab/executor.py`) lo lanza con `subprocess` sin
+shell y solo admite `docker`. Solo una persona puede lanzarlas, únicamente desde la
+interfaz o la CLI, y cada ejecución queda en `lab_runs` (inmutable al terminar) y en la
+auditoría con su argv.
 
 ### 6.4 Métricas
 
@@ -371,8 +380,9 @@ repositorio. `data/fixtures/` contiene ejemplos pequeños de cada formato real.
 ## 7. Instalación (macOS)
 
 Requisitos: Homebrew, `uv` (`brew install uv`) y las herramientas de línea de comandos de
-Xcode (`make`, `git`). Docker Desktop solo a partir de F6; Ollama es opcional. Comandos:
-`make install`, `make start`, `make open`, `make stop`, `make status`. Datos en
+Xcode (`make`, `git`). Docker Desktop solo para el laboratorio (F6); Ollama es opcional.
+Comandos: `make install`, `make start`, `make open`, `make stop`, `make status` y, para el
+laboratorio, `make lab-prepare`, `make lab-up`, `make lab-down`. Datos en
 `~/.security-lab` (permisos 0700/0600). Detalle en el README.
 
 ## 8. Estructura del repositorio
@@ -387,7 +397,7 @@ security-lab/
 ├── docs/ARQUITECTURA.md                                                    ✅
 ├── app/
 │   ├── main.py                       navegación de 5 secciones             ✅
-│   ├── views/ ui · dashboard · projects · experiments · findings · ai_review · models_config · models_tab ✅
+│   ├── views/ ui · dashboard · projects · experiments · findings · ai_review · lab · models_config · models_tab ✅
 │   └── static/logo.svg                                                     ✅
 ├── src/security_lab/
 │   ├── config.py · context.py · cli.py                                     ✅
@@ -404,8 +414,8 @@ security-lab/
 │   ├── pipeline/ service · schemas · prompts · prompts/*.md                ✅
 │   ├── domain/ ground_truth        verdad de referencia y cotejo           ✅
 │   ├── experiments/ service · metrics                                      ✅
-│   └── lab/                                                                F6
-├── docker/lab/compose.yaml                                                 F6
+│   └── lab/ images · actions · executor · runner                           ✅
+├── docker/lab/ compose.yaml · semgrep/rules.yml                            ✅
 ├── data/ fixtures/ ✅ · synthetic/ (generado, no versionado) ✅ · verdad de referencia en BD (F5) ✅
 ├── scripts/generate_synthetic.py                                          ✅
 └── tests/ unit/ · integration/ · security/ · llm/                          ✅
@@ -425,7 +435,7 @@ trabajo y presentar un resumen con lo implementado, las limitaciones y los sigui
 | **3. Pasarela de modelos** | Proveedores, registro, alta de modelos en la interfaz, redacción completa, coste, caché, proveedor simulado | Ningún secreto sale (proveedor espía), claves solo por entorno, sin tool calling | ✅ |
 | **4. Pipeline de IA** | Tareas, prompts versionados, enriquecimientos, atribución, revisión humana, análisis de código en solo lectura | Inyección de prompt en hallazgos y código, traversal y symlinks, la IA no puede cambiar el origen ni el alcance | ✅ |
 | **5. Experimentos y métricas** | Tres modalidades, datasets congelados, verdad de referencia, repetición, comparación y exportación | Repetición con la misma clave, aislamiento entre ejecuciones | ✅ |
-| **6. Laboratorio Docker** | Compose con Juice Shop, ZAP, Semgrep y Trivy en red interna, acciones cerradas | Red interna sin salida, argv fijo, destinos validados por `ScopeGuard` | ⏳ |
+| **6. Laboratorio Docker** | Compose con Juice Shop, ZAP, Semgrep y Trivy en red interna, acciones cerradas | Red interna sin salida, argv fijo, destinos validados por `ScopeGuard` | ✅ |
 | **7. Endurecimiento** | Modelo de amenazas completo, revisión de dependencias, documentación final | Revisión de toda la batería | ⏳ |
 
 ### 9.1 Registro de la fase 0
@@ -607,8 +617,50 @@ trabajo y presentar un resumen con lo implementado, las limitaciones y los sigui
     problema distinto sin CWE cuenta como acierto.
   - La "calidad de las recomendaciones" automática solo mide la concordancia de CWE; la
     valoración real es la humana, que es opcional.
-  - El tiempo de las herramientas no se mide todavía (se importan informes ya
-    generados); llegará con el laboratorio Docker.
+  - El tiempo de las herramientas no se medía (se importaban informes ya generados);
+    resuelto en F6 para los escaneos lanzados desde el laboratorio.
   - Las ejecuciones son síncronas y secuenciales.
   - Con la verdad sintética los números solo sirven para validar el método, no para
     juzgar modelos.
+
+### 9.7 Registro de la fase 6
+
+- **Implementado:**
+  - `docker/lab/compose.yaml`: solo Juice Shop, en la red interna `securitylab_lab`, sin
+    puertos ni volúmenes, endurecido y con healthcheck.
+  - `lab/actions.py`: acciones cerradas y constructores de argv fijos con
+    `--rm --cap-drop ALL --security-opt no-new-privileges:true` y límites; rutas
+    validadas (absolutas, sin caracteres que alteren `--mount`); destinos dinámicos
+    validados contra los servicios conocidos del laboratorio y la IP fijada.
+  - `lab/executor.py`: único punto con `subprocess`, sin shell, solo `docker`, con
+    tiempo máximo y salida truncada.
+  - `lab/runner.py`: comprobación de Docker, preparar (con digests a la auditoría),
+    arrancar, detener, ZAP, Semgrep y Trivy; alcance por `ScopeGuard` (entorno de tipo
+    laboratorio, pasivo y activo por separado, rutas sin symlinks); importación
+    automática del informe (origen `lab`) y registro en `lab_runs` (migración 0007,
+    inmutable al terminar y sin borrado).
+  - Pestaña *Laboratorio* en *Hallazgos e informes*, comandos `lab-prepare`, `lab-up`,
+    `lab-down` en CLI y Makefile, y tiempo de herramientas en las métricas de
+    experimentos.
+  - Verificado con Docker real: la red interna llega a Juice Shop pero no a Internet;
+    `--network none` no conecta; ZAP baseline contra Juice Shop (≈40 s, 47 alertas),
+    Semgrep sobre su código (≈1,3 s, 16 hallazgos) y Trivy (≈0,2 s), con la auditoría
+    íntegra. La verificación encontró dos errores que los tests simulados no veían (el
+    healthcheck usaba un `node` que no está en el PATH de la imagen y una regla de
+    Semgrep no era YAML válido); ambos corregidos, el segundo con un test.
+- **Tests:** 256 en total (24 nuevos). Forma exacta de cada comando, rutas peligrosas,
+  validación de destinos y del resolvedor, ejecutor solo `docker` y sin shell, compose
+  aislado, reglas de Semgrep válidas, el pasivo no implica activo, otros hosts y
+  entornos autorizados rechazados, solo humanos, fallos e historial, triggers de
+  `lab_runs`, Docker ausente, políticas estáticas (acciones solo desde la interfaz o la
+  CLI, el lado del modelo no puede importar el laboratorio, `subprocess` solo en el
+  ejecutor) y un test de interfaz.
+- **Limitaciones:**
+  - Imágenes fijadas por etiqueta, no por digest (los digests se registran al preparar).
+  - Los contenedores de herramientas no son `--read-only` y el directorio de salida es
+    0777 dentro de una base 0700 (ZAP escribe con otro UID).
+  - Juice Shop no es navegable desde el Mac (no publica puertos, a propósito).
+  - Los escaneos dinámicos solo apuntan al laboratorio; entornos autorizados externos
+    no están implementados.
+  - Trivy no informa su versión en el informe importado; los límites de Docker Hub
+    pueden obligar a repetir `lab-prepare`.

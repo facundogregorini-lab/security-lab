@@ -1,0 +1,40 @@
+# Laboratorio aislado de Security Lab.
+#
+# Solo define la aplicación vulnerable y la red. Las herramientas (ZAP, Semgrep, Trivy)
+# las lanza Security Lab con `docker run` y argumentos fijos (src/security_lab/lab/).
+#
+# - La red `lab` es interna: los contenedores no tienen salida a internet ni a tu red.
+# - No se publica ningún puerto en el Mac: Juice Shop solo es accesible desde la red
+#   del laboratorio.
+# - IP fija para que Security Lab pueda fijar (pin) el destino de los escaneos.
+# - Si cambias la imagen, cambia también JUICE_SHOP_IMAGE en src/security_lab/lab/images.py
+#   (un test comprueba que coinciden).
+name: securitylab
+
+services:
+  juice-shop:
+    image: bkimminich/juice-shop:v17.1.1
+    restart: "no"
+    networks:
+      lab:
+        ipv4_address: 172.30.0.10
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1g
+    cpus: 1.0
+    pids_limit: 256
+    environment:
+      NODE_ENV: unsafe
+    healthcheck:
+      test: ["CMD", "/nodejs/bin/node", "-e", "fetch('http://127.0.0.1:3000/rest/admin/application-version').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+networks:
+  lab:
+    name: securitylab_lab
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24

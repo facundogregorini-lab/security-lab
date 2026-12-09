@@ -268,3 +268,24 @@ def test_experiments_flow(env_home: Path) -> None:
     assert not at.exception, at.exception
     assert ctx.experiments.runs(exps[0].id)[0].ratings == 1
     assert len(ctx.experiments.compare(pid)) == 1
+
+
+def test_lab_tab_requests_scope(env_home: Path) -> None:
+    """La pestaña del laboratorio solo solicita alcance: no ejecuta nada sin aprobación."""
+    from security_lab.context import build_context
+    from security_lab.domain.scope import EnvironmentKind
+
+    ctx = build_context()
+    pid = ctx.projects.create_project("ana", "Juice Shop").id
+    at = AppTest.from_string(_view_script("findings"), default_timeout=30)
+    at.run()
+    assert not at.exception, at.exception
+    next(b for b in at.button if b.label == "Solicitar autorización").click().run()
+    assert not at.exception, at.exception
+    reqs = ctx.scope.list_requests(pid)
+    assert len(reqs) == 1 and reqs[0].value == "http://juice-shop:3000/"
+    assert [t.value for t in reqs[0].test_types] == ["dynamic_passive"]
+    envs = ctx.projects.list_environments(pid)
+    assert [e.kind for e in envs] == [EnvironmentKind.LAB]
+    assert ctx.scope.list_entries(pid) == []  # sin aprobación humana no hay alcance
+    assert ctx.lab.list_runs() == []

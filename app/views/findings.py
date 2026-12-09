@@ -19,7 +19,7 @@ from security_lab.services.findings import (
 )
 from security_lab.services.projects import ProjectView
 from security_lab.synthetic import generate
-from views import ai_review, ui
+from views import ai_review, lab, ui
 from views.common import current_user, get_context
 
 KIND_LABEL = {
@@ -71,7 +71,9 @@ def render() -> None:
 
     pending = ctx.ai.count_open(project.id)
     ai_label = f"Análisis con IA ({pending})" if pending else "Análisis con IA"
-    tabs = st.tabs(["Hallazgos", "Duplicados", ai_label, "Importar", "Informes", "Historial"])
+    tabs = st.tabs(
+        ["Hallazgos", "Duplicados", ai_label, "Importar", "Laboratorio", "Informes", "Historial"]
+    )
     with tabs[0]:
         _findings_tab(ctx, project.id)
     with tabs[1]:
@@ -81,8 +83,10 @@ def render() -> None:
     with tabs[3]:
         _import_tab(ctx, project)
     with tabs[4]:
-        _reports_tab(ctx, project)
+        lab.render(ctx, project)
     with tabs[5]:
+        _reports_tab(ctx, project)
+    with tabs[6]:
         _history_tab(scans)
 
 

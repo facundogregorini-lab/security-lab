@@ -60,6 +60,7 @@ from security_lab.experiments.metrics import (
     TriageVerdict,
     compute,
 )
+from security_lab.lab.runner import LabRunner
 from security_lab.pipeline.service import AIPipeline, PipelineError
 from security_lab.policies.audit import AuditLog
 from security_lab.policies.readonly_fs import ReadOnlySourceReader, SourceAccessError
@@ -126,6 +127,10 @@ class ExperimentRunView:
         return float(self.manifest.get("results", {}).get("wall_time_s", 0.0))
 
     @property
+    def tools_time_s(self) -> float:
+        return float(self.manifest.get("results", {}).get("tools_time_s", 0.0))
+
+    @property
     def cost_usd(self) -> float:
         return float(self.manifest.get("results", {}).get("cost_usd", 0.0))
 
@@ -166,6 +171,7 @@ class ComparisonRow:
     human_interventions: Stat
     rating: Stat
     wall_time_s: Stat
+    tools_time_s: Stat
     cost_usd: Stat
     tokens: Stat
 
@@ -226,7 +232,9 @@ class ExperimentService:
         ai: AIPipeline,
         models: ModelService,
         reader: ReadOnlySourceReader,
+        lab: LabRunner | None = None,
     ) -> None:
+        self._lab = lab
         self._sessions = sessions
         self._audit = audit
         self._ai = ai
@@ -471,6 +479,8 @@ class ExperimentService:
             manifest = self._manifest(
                 s, exp, ai_run.id if ai_run else None, tree_sha, metrics, wall
             )
+            if self._lab is not None:
+                manifest.results.tools_time_s = self._lab.tool_time(exp.scan_ids)
             row = s.get_one(ExperimentRun, run_id)
             row.status = status
             row.ai_run_id = ai_run.id if ai_run else None
@@ -656,6 +666,7 @@ class ExperimentService:
                     human_interventions=_stat([m.human_interventions for m in ms]),
                     rating=_stat([r.rating for r in runs]),
                     wall_time_s=_stat([r.wall_time_s for r in runs]),
+                    tools_time_s=_stat([r.tools_time_s or None for r in runs]),
                     cost_usd=_stat([r.cost_usd for r in runs]),
                     tokens=_stat([r.tokens for r in runs]),
                 )
@@ -720,6 +731,7 @@ class ExperimentService:
                         "intervenciones_humanas": m.human_interventions if m else None,
                         "valoracion_humana": r.rating,
                         "tiempo_s": r.wall_time_s,
+                        "tiempo_herramientas_s": r.tools_time_s,
                         "coste_usd": r.cost_usd,
                         "tokens": r.tokens,
                         "manifiesto": r.manifest,

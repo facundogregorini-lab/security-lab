@@ -60,6 +60,11 @@ class Settings(BaseModel):
         return self.home / "samples"
 
     @property
+    def lab_dir(self) -> Path:
+        """Informes generados por el laboratorio (uno por acción)."""
+        return self.home / "lab"
+
+    @property
     def db_url(self) -> str:
         return f"sqlite:///{self.db_path}"
 

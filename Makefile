@@ -5,7 +5,7 @@ PID := var/streamlit.pid
 LOG := var/streamlit.log
 URL := http://localhost:8501
 
-.PHONY: help install start stop restart status open logs run test test-security lint typecheck check verify-audit checkpoint synthetic
+.PHONY: help install start stop restart status open logs run test test-security lint typecheck check verify-audit checkpoint synthetic lab-prepare lab-up lab-down
 
 help:
 	@echo "make install       Instala dependencias e inicializa la base de datos"
@@ -21,6 +21,9 @@ help:
 	@echo "make verify-audit  Verifica la integridad del registro de auditoría"
 	@echo "make checkpoint    Muestra el checkpoint actual del registro de auditoría"
 	@echo "make synthetic     Regenera los datos sintéticos de evaluación (data/synthetic/)"
+	@echo "make lab-prepare   Descarga las imágenes del laboratorio y la base de Trivy (con internet)"
+	@echo "make lab-up        Arranca Juice Shop en la red aislada del laboratorio"
+	@echo "make lab-down      Detiene el laboratorio"
 
 install:
 	@command -v uv >/dev/null || { echo "Falta uv. Instálalo con: brew install uv"; exit 1; }
@@ -84,3 +87,12 @@ checkpoint:
 
 synthetic:
 	uv run python scripts/generate_synthetic.py
+
+lab-prepare:
+	uv run security-lab lab-prepare
+
+lab-up:
+	uv run security-lab lab-up
+
+lab-down:
+	uv run security-lab lab-down

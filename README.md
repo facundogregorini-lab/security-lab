@@ -67,8 +67,8 @@ La interfaz solo escucha en `127.0.0.1`: no es accesible desde otros equipos.
 3. **Experimentos**: experimentos con condiciones congeladas, repeticiones, métricas,
    comparación entre modelos y exportación.
 4. **Hallazgos e informes**: importación de Semgrep (JSON/SARIF), Trivy (JSON) y OWASP ZAP
-   (JSON/XML); filtros, detalle, duplicados, análisis con IA, informes y exportación
-   (Markdown, CSV, JSON).
+   (JSON/XML); filtros, detalle, duplicados, análisis con IA, laboratorio Docker, informes y
+   exportación (Markdown, CSV, JSON).
 5. **Modelos y configuración**: alta, prueba y activación de modelos, consumo y coste,
    configuración y auditoría.
 
@@ -174,6 +174,32 @@ solicitar autorización**; después aprueba la solicitud en *Proyectos y alcance
 
 Una vulnerabilidad solo se atribuye al modelo si ninguna herramienta del conjunto de
 datos la detectó. La verdad de referencia nunca se envía al modelo.
+
+## Laboratorio Docker
+
+Requiere Docker Desktop. El laboratorio levanta **OWASP Juice Shop** en una red interna
+de Docker **sin salida a Internet ni puertos publicados**, y ejecuta ZAP, Semgrep y Trivy
+como contenedores efímeros con comandos fijos (el modelo nunca ejecuta nada).
+
+```bash
+make lab-prepare   # descarga las imágenes y la base de datos de Trivy (requiere Internet)
+make lab-up        # arranca Juice Shop y espera a que esté sano
+make lab-down      # lo detiene y elimina
+```
+
+Después, en *Hallazgos e informes → Laboratorio*:
+
+1. **Solicitar autorización** para `http://juice-shop:3000/` (pasivo; el escaneo activo
+   es una ampliación aparte) y apruébala en *Proyectos y alcance*.
+2. **Escanear** con ZAP (baseline o, si se aprobó, completo), o lanzar Semgrep y Trivy
+   sobre una ruta de código autorizada (montada en solo lectura y sin red).
+3. Los informes se importan solos como hallazgos con origen `lab`, y el historial
+   muestra el comando exacto de cada acción. El tiempo de las herramientas se suma a las
+   métricas de los experimentos.
+
+Juice Shop es deliberadamente vulnerable: no le publiques puertos ni lo conectes a otras
+redes. Las imágenes van fijadas por etiqueta y `lab-prepare` registra sus digests en la
+auditoría.
 
 ## Registro de auditoría
 
